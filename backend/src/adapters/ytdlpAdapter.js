@@ -1,3 +1,4 @@
+
 import { spawn } from 'node:child_process';
 import { getEnv } from '../config/env.js';
 import { logger } from '../middleware/logger.js';
@@ -8,7 +9,6 @@ export function parseFormats(formats = []) {
   let maxAudioBitrate = 0;
 
   for (const fmt of formats) {
-    // Collect audio info
     if (fmt.acodec && fmt.acodec !== 'none') {
       audioCodecs.add(fmt.acodec.split('.')[0]);
       if (fmt.abr && fmt.abr > maxAudioBitrate) {
@@ -16,30 +16,28 @@ export function parseFormats(formats = []) {
       }
     }
 
-    // Collect video resolutions
     if (fmt.vcodec && fmt.vcodec !== 'none' && fmt.height) {
       const height = fmt.height;
       const resKey = `${height}p`;
-      
+
       const existing = resolutionsMap.get(resKey);
       const filesize = fmt.filesize || fmt.filesize_approx || null;
-      
+
       if (!existing || (filesize && (!existing.filesize || filesize > existing.filesize))) {
         resolutionsMap.set(resKey, {
           resolution: resKey,
-          height: height,
+          height,
           width: fmt.width || null,
           fps: fmt.fps || null,
           vcodec: fmt.vcodec.split('.')[0],
           container: fmt.ext || 'mp4',
-          filesize: filesize,
+          filesize,
           formatId: fmt.format_id,
         });
       }
     }
   }
 
-  // Sort resolutions descending (e.g., 2160p, 1080p, 720p, 480p, 360p...)
   const availableResolutions = Array.from(resolutionsMap.values()).sort(
     (a, b) => b.height - a.height
   );
@@ -55,12 +53,15 @@ export async function inspectMedia(url) {
   const env = getEnv();
   const ytdlpPath = env.YT_DLP_PATH;
 
-  // Security hardened arguments
   const args = [
     '--dump-single-json',
     '--flat-playlist',
     '--no-exec',
     '--ignore-config',
+    '--js-runtimes',
+    'node:/usr/bin/node',
+    '--cookies',
+    '/home/ubuntu/cookies.txt',
     '--socket-timeout',
     '30',
     '--',
@@ -76,7 +77,7 @@ export async function inspectMedia(url) {
 
     const child = spawn(ytdlpPath, args, {
       windowsHide: true,
-      maxBuffer: 50 * 1024 * 1024, // 50MB buffer for large playlist dumps
+      maxBuffer: 50 * 1024 * 1024,
     });
 
     const timeout = setTimeout(() => {
@@ -139,7 +140,6 @@ export async function inspectMedia(url) {
             uploader: data.uploader || data.channel || 'Unknown Uploader',
             itemCount: rawEntries.length,
             entries,
-            // Standard choices for playlists
             availableAudioFormats: ['mp3', 'm4a', 'webm'],
             availableResolutions: [
               { resolution: 'best', height: 9999, label: 'Best Available Quality' },
@@ -154,10 +154,8 @@ export async function inspectMedia(url) {
           return resolve(result);
         }
 
-        // Single media item
         const formatInfo = parseFormats(data.formats || []);
-        
-        // Add "Best Available" resolution option at the top if resolutions exist
+
         const resolutions = formatInfo.resolutions.map(r => ({
           ...r,
           label: `${r.resolution} (${r.container.toUpperCase()}${r.fps ? `, ${r.fps}fps` : ''})`,
@@ -180,7 +178,10 @@ export async function inspectMedia(url) {
 
         resolve(result);
       } catch (parseErr) {
-        logger.error({ parseErr, stdoutSnippet: stdout.slice(0, 200) }, 'Failed to parse yt-dlp JSON output');
+        logger.error(
+          { parseErr, stdoutSnippet: stdout.slice(0, 200) },
+          'Failed to parse yt-dlp JSON output'
+        );
         reject(new Error(`Failed to parse media metadata: ${parseErr.message}`));
       }
     });
@@ -196,6 +197,10 @@ export function downloadAudioStream(url, tempOutputPath, onProgress, options = {
     '--no-playlist',
     '--no-exec',
     '--ignore-config',
+    '--js-runtimes',
+    'node:/usr/bin/node',
+    '--cookies',
+    '/home/ubuntu/cookies.txt',
     '--socket-timeout', '30',
     '-o', tempOutputPath,
     '--newline',
@@ -209,14 +214,20 @@ export function downloadAudioStream(url, tempOutputPath, onProgress, options = {
     let stderr = '';
     let exited = false;
 
-    const child = spawn(ytdlpPath, args, { windowsHide: true, signal: options.signal });
+    const child = spawn(ytdlpPath, args, {
+      windowsHide: true,
+      signal: options.signal,
+    });
 
     child.stdout.on('data', (chunk) => {
       const lines = chunk.toString().split('\n');
+
       for (const line of lines) {
         const trimmed = line.trim();
-        // Match: [download]  45.2% of ~12.34MiB at  2.15MiB/s ETA 00:03
-        const match = trimmed.match(/\[download\]\s+([\d.]+)%\s+of\s+(?:~\s*)?([^\s]+)(?:\s+at\s+([^\s]+))?(?:\s+ETA\s+([^\s]+))?/i);
+        const match = trimmed.match(
+          /\[download\]\s+([\d.]+)%\s+of\s+(?:~\s*)?([^\s]+)(?:\s+at\s+([^\s]+))?(?:\s+ETA\s+([^\s]+))?/i
+        );
+
         if (match && onProgress) {
           const percent = parseFloat(match[1]);
           const total = match[2];
@@ -258,11 +269,13 @@ export function buildVideoFormatSpec(quality) {
   if (!quality || quality === 'best') {
     return 'bestvideo+bestaudio/best';
   }
+
   const height = parseInt(quality, 10);
+
   if (!isNaN(height) && height > 0) {
-    // Exact or next lower compatible resolution fallback
     return `bestvideo[height<=${height}]+bestaudio/best[height<=${height}]/best`;
   }
+
   return 'bestvideo+bestaudio/best';
 }
 
@@ -276,6 +289,10 @@ export function downloadVideoStream(url, tempOutputPath, options = {}, onProgres
     '--no-playlist',
     '--no-exec',
     '--ignore-config',
+    '--js-runtimes',
+    'node:/usr/bin/node',
+    '--cookies',
+    '/home/ubuntu/cookies.txt',
     '--socket-timeout', '30',
     '--ffmpeg-location', env.FFMPEG_PATH,
     '--merge-output-format', 'mp4',
@@ -285,19 +302,29 @@ export function downloadVideoStream(url, tempOutputPath, options = {}, onProgres
     url,
   ];
 
-  logger.info({ ytdlpPath, url, formatSpec, tempOutputPath }, 'Starting yt-dlp video stream download and merge');
+  logger.info(
+    { ytdlpPath, url, formatSpec, tempOutputPath },
+    'Starting yt-dlp video stream download and merge'
+  );
 
   return new Promise((resolve, reject) => {
     let stderr = '';
     let exited = false;
 
-    const child = spawn(ytdlpPath, args, { windowsHide: true, signal: options.signal });
+    const child = spawn(ytdlpPath, args, {
+      windowsHide: true,
+      signal: options.signal,
+    });
 
     child.stdout.on('data', (chunk) => {
       const lines = chunk.toString().split('\n');
+
       for (const line of lines) {
         const trimmed = line.trim();
-        const match = trimmed.match(/\[download\]\s+([\d.]+)%\s+of\s+(?:~\s*)?([^\s]+)(?:\s+at\s+([^\s]+))?(?:\s+ETA\s+([^\s]+))?/i);
+        const match = trimmed.match(
+          /\[download\]\s+([\d.]+)%\s+of\s+(?:~\s*)?([^\s]+)(?:\s+at\s+([^\s]+))?(?:\s+ETA\s+([^\s]+))?/i
+        );
+
         if (match && onProgress) {
           const percent = parseFloat(match[1]);
           const total = match[2];

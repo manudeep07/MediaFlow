@@ -44,6 +44,7 @@ export const envSchema = z.object({
 
   // External Executables
   YT_DLP_PATH: z.string().default('yt-dlp'),
+  YT_DLP_COOKIES_PATH: z.string().default(''),
   FFMPEG_PATH: z.string().default('ffmpeg'),
   FFPROBE_PATH: z.string().default('ffprobe'),
 });
@@ -53,6 +54,7 @@ import fs from 'node:fs';
 function resolveBinary(binaryName, fallback) {
   if (process.platform === 'win32' && fallback === binaryName) {
     const localAppData = process.env.LOCALAPPDATA || '';
+
     if (binaryName === 'yt-dlp') {
       const wingetYtdlp = path.join(
         localAppData,
@@ -62,9 +64,11 @@ function resolveBinary(binaryName, fallback) {
         'yt-dlp.yt-dlp_Microsoft.Winget.Source_8wekyb3d8bbwe',
         'yt-dlp.exe'
       );
+
       if (fs.existsSync(wingetYtdlp)) return wingetYtdlp;
     }
   }
+
   return fallback;
 }
 
@@ -73,14 +77,17 @@ let parsedEnv = null;
 export function getEnv(overrideEnv = process.env) {
   if (!parsedEnv || overrideEnv !== process.env) {
     const result = envSchema.safeParse(overrideEnv);
+
     if (!result.success) {
       const formatted = result.error.format();
       console.error('Invalid environment configuration:', formatted);
       throw new Error(`Environment validation failed: ${JSON.stringify(formatted)}`);
     }
+
     const data = result.data;
     data.YT_DLP_PATH = resolveBinary('yt-dlp', data.YT_DLP_PATH);
     parsedEnv = data;
   }
+
   return parsedEnv;
 }
