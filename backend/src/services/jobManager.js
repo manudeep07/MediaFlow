@@ -252,6 +252,39 @@ export function getPlaylistItems(jobId) {
     .all(jobId);
 }
 
+export function pickDownloadedVideoFile(files, prefix) {
+  const matches = (files || []).filter((f) => f.startsWith(prefix));
+  if (matches.length === 0) {
+    throw new Error('Downloaded video file was not found on disk');
+  }
+  if (matches.length > 1) {
+    throw new Error(
+      'Video and audio streams were not merged. Check that ffmpeg is installed and FFMPEG_PATH is correct.'
+    );
+  }
+  return matches[0];
+}
+
+export function computeVideoDownloadProgress(percent, stream = 1) {
+  const clamped = Math.max(0, Math.min(100, percent));
+  const combined = stream >= 2 ? 80 + clamped * 0.2 : clamped * 0.8;
+  return Math.min(85, Math.round(combined * 0.85));
+}
+
+export function createProgressMapper({ initial = 0, video = false } = {}) {
+  let last = initial;
+  return (progress) => {
+    if (typeof progress?.percent !== 'number' || Number.isNaN(progress.percent)) {
+      return null;
+    }
+    const mapped = video
+      ? computeVideoDownloadProgress(progress.percent, progress.stream)
+      : Math.min(85, Math.round(Math.max(0, progress.percent) * 0.85));
+    last = Math.max(last, mapped);
+    return last;
+  };
+}
+
 /**
  * Background worker executing single-item audio download & transcode workflow.
  */
@@ -275,11 +308,13 @@ export async function processAudioJob(jobId) {
 
     updateJob(jobId, { state: 'downloading', progress_percent: 5 });
 
+    const mapProgress = createProgressMapper({ initial: 5, video: false });
     const rawTemplate = path.join(jobDir, 'raw_source.%(ext)s');
     await downloadAudioStream(job.url, rawTemplate, (progress) => {
-      if (progress.percent) {
+      const nextPercent = mapProgress(progress);
+      if (nextPercent !== null) {
         updateJob(jobId, {
-          progress_percent: Math.min(85, Math.round(progress.percent * 0.85)),
+          progress_percent: nextPercent,
           speed: progress.speed || null,
           eta: progress.eta || null,
         });
@@ -370,11 +405,13 @@ export async function processVideoJob(jobId) {
 
     updateJob(jobId, { state: 'downloading', progress_percent: 5 });
 
+    const mapProgress = createProgressMapper({ initial: 5, video: true });
     const rawTemplate = path.join(jobDir, 'raw_video.%(ext)s');
     await downloadVideoStream(job.url, rawTemplate, { quality: job.quality, signal }, (progress) => {
-      if (progress.percent) {
+      const nextPercent = mapProgress(progress);
+      if (nextPercent !== null) {
         updateJob(jobId, {
-          progress_percent: Math.min(85, Math.round(progress.percent * 0.85)),
+          progress_percent: nextPercent,
           speed: progress.speed || null,
           eta: progress.eta || null,
         });
@@ -384,10 +421,7 @@ export async function processVideoJob(jobId) {
     if (signal.aborted || getJob(jobId)?.state === 'cancelled') return;
 
     const files = await fs.readdir(jobDir);
-    const downloadedVideo = files.find((f) => f.startsWith('raw_video.'));
-    if (!downloadedVideo) {
-      throw new Error('Downloaded video file was not found on disk');
-    }
+    const downloadedVideo = pickDownloadedVideoFile(files, 'raw_video.');
 
     const downloadedPath = path.join(jobDir, downloadedVideo);
 
@@ -446,10 +480,12 @@ async function processOneAudioItem(itemId, itemUrl, itemTitle, jobId, jobDir, fo
   try {
     updatePlaylistItem(itemId, { state: 'downloading' });
 
+    const mapProgress = createProgressMapper({ initial: 0, video: false });
     const rawTemplate = path.join(jobDir, `item_${itemId}_raw.%(ext)s`);
     await downloadAudioStream(itemUrl, rawTemplate, (progress) => {
-      if (progress.percent) {
-        updatePlaylistItem(itemId, { progress_percent: Math.min(85, Math.round(progress.percent * 0.85)) });
+      const nextPercent = mapProgress(progress);
+      if (nextPercent !== null) {
+        updatePlaylistItem(itemId, { progress_percent: nextPercent });
       }
     }, { signal });
 
@@ -498,18 +534,19 @@ async function processOneVideoItem(itemId, itemUrl, itemTitle, jobId, jobDir, qu
   try {
     updatePlaylistItem(itemId, { state: 'downloading' });
 
+    const mapProgress = createProgressMapper({ initial: 0, video: true });
     const rawTemplate = path.join(jobDir, `item_${itemId}_raw.%(ext)s`);
     await downloadVideoStream(itemUrl, rawTemplate, { quality, signal }, (progress) => {
-      if (progress.percent) {
-        updatePlaylistItem(itemId, { progress_percent: Math.min(85, Math.round(progress.percent * 0.85)) });
+      const nextPercent = mapProgress(progress);
+      if (nextPercent !== null) {
+        updatePlaylistItem(itemId, { progress_percent: nextPercent });
       }
     });
 
     if (signal?.aborted) throw new Error('Cancelled');
 
     const dirFiles = await fs.readdir(jobDir);
-    const rawFile = dirFiles.find((f) => f.startsWith(`item_${itemId}_raw.`));
-    if (!rawFile) throw new Error('Downloaded video source file not found on disk');
+    const rawFile = pickDownloadedVideoFile(dirFiles, `item_${itemId}_raw.`);
 
     const rawFilePath = path.join(jobDir, rawFile);
 
@@ -608,7 +645,7 @@ export async function processPlaylistAudioJob(jobId) {
 
       updateJob(jobId, {
         current_item_index: i + 1,
-        progress_percent: Math.round(((i) / totalItems) * 90),
+        progress_percent: totalItems > 0 ? Math.max(2, Math.round((i / totalItems) * 90)) : 2,
       });
 
       const result = await processOneAudioItem(
@@ -741,7 +778,7 @@ export async function processPlaylistVideoJob(jobId) {
 
       updateJob(jobId, {
         current_item_index: i + 1,
-        progress_percent: Math.round(((i) / totalItems) * 90),
+        progress_percent: totalItems > 0 ? Math.max(2, Math.round((i / totalItems) * 90)) : 2,
       });
 
       const result = await processOneVideoItem(

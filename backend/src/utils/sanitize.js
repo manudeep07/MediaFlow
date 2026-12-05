@@ -9,8 +9,8 @@ export function sanitizeFilename(filename, fallback = 'download') {
     return fallback;
   }
 
-  // 1. Strip path components (directory traversal)
-  let clean = path.basename(filename)
+  // 1. Replace path separators and strip null bytes (prevent directory traversal)
+  let clean = filename
     .replace(/[/\\]/g, '_')
     .replace(/\0/g, '')
     .trim();

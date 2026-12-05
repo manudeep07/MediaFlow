@@ -188,6 +188,35 @@ export async function inspectMedia(url) {
   });
 }
 
+export function createProgressHandler(onProgress) {
+  let streamCount = 0;
+
+  return (chunk) => {
+    const lines = chunk.toString().split('\n');
+
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (/\[download\]\s+Destination:/i.test(trimmed)) {
+        streamCount += 1;
+        continue;
+      }
+
+      const match = trimmed.match(
+        /\[download\]\s+([\d.]+)%\s+of\s+(?:~\s*)?([^\s]+)(?:\s+at\s+([^\s]+))?(?:\s+ETA\s+([^\s]+))?/i
+      );
+
+      if (match && onProgress) {
+        const percent = parseFloat(match[1]);
+        const total = match[2];
+        const speed = match[3] || null;
+        const eta = match[4] || null;
+        const stream = Math.max(1, streamCount);
+        onProgress({ percent, total, speed, eta, stream });
+      }
+    }
+  };
+}
+
 export function downloadAudioStream(url, tempOutputPath, onProgress, options = {}) {
   const env = getEnv();
   const ytdlpPath = env.YT_DLP_PATH;
@@ -219,24 +248,7 @@ export function downloadAudioStream(url, tempOutputPath, onProgress, options = {
       signal: options.signal,
     });
 
-    child.stdout.on('data', (chunk) => {
-      const lines = chunk.toString().split('\n');
-
-      for (const line of lines) {
-        const trimmed = line.trim();
-        const match = trimmed.match(
-          /\[download\]\s+([\d.]+)%\s+of\s+(?:~\s*)?([^\s]+)(?:\s+at\s+([^\s]+))?(?:\s+ETA\s+([^\s]+))?/i
-        );
-
-        if (match && onProgress) {
-          const percent = parseFloat(match[1]);
-          const total = match[2];
-          const speed = match[3] || null;
-          const eta = match[4] || null;
-          onProgress({ percent, total, speed, eta });
-        }
-      }
-    });
+    child.stdout.on('data', createProgressHandler(onProgress));
 
     child.stderr.on('data', (chunk) => {
       stderr += chunk.toString();
@@ -279,11 +291,8 @@ export function buildVideoFormatSpec(quality) {
   return 'bestvideo+bestaudio/best';
 }
 
-export function downloadVideoStream(url, tempOutputPath, options = {}, onProgress) {
-  const env = getEnv();
-  const ytdlpPath = env.YT_DLP_PATH;
-  const formatSpec = buildVideoFormatSpec(options.quality);
-
+export function buildVideoDownloadArgs(url, tempOutputPath, { quality, ffmpegPath } = {}) {
+  const formatSpec = buildVideoFormatSpec(quality);
   const args = [
     '-f', formatSpec,
     '--no-playlist',
@@ -294,13 +303,31 @@ export function downloadVideoStream(url, tempOutputPath, options = {}, onProgres
     '--cookies',
     '/home/ubuntu/cookies.txt',
     '--socket-timeout', '30',
-    '--ffmpeg-location', env.FFMPEG_PATH,
+  ];
+
+  if (ffmpegPath && /[\\/]/.test(ffmpegPath)) {
+    args.push('--ffmpeg-location', ffmpegPath);
+  }
+
+  args.push(
     '--merge-output-format', 'mp4',
     '-o', tempOutputPath,
     '--newline',
     '--',
-    url,
-  ];
+    url
+  );
+
+  return args;
+}
+
+export function downloadVideoStream(url, tempOutputPath, options = {}, onProgress) {
+  const env = getEnv();
+  const ytdlpPath = env.YT_DLP_PATH;
+  const formatSpec = buildVideoFormatSpec(options.quality);
+  const args = buildVideoDownloadArgs(url, tempOutputPath, {
+    quality: options.quality,
+    ffmpegPath: env.FFMPEG_PATH,
+  });
 
   logger.info(
     { ytdlpPath, url, formatSpec, tempOutputPath },
@@ -316,24 +343,7 @@ export function downloadVideoStream(url, tempOutputPath, options = {}, onProgres
       signal: options.signal,
     });
 
-    child.stdout.on('data', (chunk) => {
-      const lines = chunk.toString().split('\n');
-
-      for (const line of lines) {
-        const trimmed = line.trim();
-        const match = trimmed.match(
-          /\[download\]\s+([\d.]+)%\s+of\s+(?:~\s*)?([^\s]+)(?:\s+at\s+([^\s]+))?(?:\s+ETA\s+([^\s]+))?/i
-        );
-
-        if (match && onProgress) {
-          const percent = parseFloat(match[1]);
-          const total = match[2];
-          const speed = match[3] || null;
-          const eta = match[4] || null;
-          onProgress({ percent, total, speed, eta });
-        }
-      }
-    });
+    child.stdout.on('data', createProgressHandler(onProgress));
 
     child.stderr.on('data', (chunk) => {
       stderr += chunk.toString();

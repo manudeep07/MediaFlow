@@ -24,8 +24,5 @@
   "devDependencies": {
     "supertest": "^7.0.0",
     "vitest": "^3.0.5"
-  },
-  "optionalDependencies": {
-    "better-sqlite3": "^13.0.3"
   }
 }

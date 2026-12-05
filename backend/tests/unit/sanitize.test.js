@@ -2,9 +2,19 @@ import { describe, it, expect } from 'vitest';
 import { sanitizeFilename } from '../../src/utils/sanitize.js';
 
 describe('Filename Sanitization', () => {
-  it('strips directory traversal and path separators', () => {
-    expect(sanitizeFilename('../../../secret.mp3')).toBe('secret.mp3');
-    expect(sanitizeFilename('folder/subfolder/song.mp3')).toBe('song.mp3');
+  it('prevents directory traversal without dropping title prefixes on slashes', () => {
+    const traversed = sanitizeFilename('../../../secret.mp3');
+    expect(traversed).not.toContain('/');
+    expect(traversed).not.toContain('\\');
+    expect(traversed).not.toBe('..');
+
+    const winTraversed = sanitizeFilename('..\\..\\secret.mp3');
+    expect(winTraversed).not.toContain('/');
+    expect(winTraversed).not.toContain('\\');
+    expect(winTraversed).not.toBe('..');
+
+    expect(sanitizeFilename('..')).toBe('download');
+    expect(sanitizeFilename('AC/DC - Thunderstruck')).toBe('AC_DC - Thunderstruck');
   });
 
   it('removes Windows forbidden characters', () => {
