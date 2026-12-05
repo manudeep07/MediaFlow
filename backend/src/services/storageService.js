@@ -4,6 +4,13 @@ import path from 'node:path';
 import { getEnv } from '../config/env.js';
 import { logger } from '../middleware/logger.js';
 
+const STORAGE_CACHE_TTL_MS = 30_000;
+let cachedUsage = { value: null, expiresAt: 0 };
+
+export function invalidateStorageUsageCache() {
+  cachedUsage = { value: null, expiresAt: 0 };
+}
+
 export function getStorageRoot() {
   const env = getEnv();
   const dir = path.resolve(env.STORAGE_DIR);
@@ -30,6 +37,7 @@ export async function cleanupJobDirectory(jobId) {
   try {
     if (fsSync.existsSync(jobDir)) {
       await fs.rm(jobDir, { recursive: true, force: true });
+      invalidateStorageUsageCache();
       logger.info({ jobId, jobDir }, 'Cleaned up job storage directory');
     }
   } catch (err) {
@@ -37,15 +45,14 @@ export async function cleanupJobDirectory(jobId) {
   }
 }
 
-export async function getStorageUsage() {
-  const root = getStorageRoot();
+export async function getDirectorySize(dir) {
   let totalBytes = 0;
 
-  async function calculateDirSize(dir) {
+  async function calculateDirSize(currentDir) {
     try {
-      const entries = await fs.readdir(dir, { withFileTypes: true });
+      const entries = await fs.readdir(currentDir, { withFileTypes: true });
       for (const entry of entries) {
-        const fullPath = path.join(dir, entry.name);
+        const fullPath = path.join(currentDir, entry.name);
         if (entry.isDirectory()) {
           await calculateDirSize(fullPath);
         } else if (entry.isFile()) {
@@ -58,6 +65,21 @@ export async function getStorageUsage() {
     }
   }
 
-  await calculateDirSize(root);
+  await calculateDirSize(dir);
+  return totalBytes;
+}
+
+export async function getStorageUsage({ bypassCache = false } = {}) {
+  const now = Date.now();
+  if (!bypassCache && cachedUsage.value !== null && now < cachedUsage.expiresAt) {
+    return cachedUsage.value;
+  }
+
+  const root = getStorageRoot();
+  const totalBytes = await getDirectorySize(root);
+  cachedUsage = {
+    value: totalBytes,
+    expiresAt: Date.now() + STORAGE_CACHE_TTL_MS,
+  };
   return totalBytes;
 }

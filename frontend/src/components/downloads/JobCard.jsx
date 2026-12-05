@@ -21,6 +21,7 @@ function StateBadge({ state, progress }) {
     completed_with_errors: { label: 'Partial', cls: 'bg-amber-950/60 text-amber-300 border-amber-800', icon: <AlertTriangle className="w-3 h-3" /> },
     failed: { label: 'Failed', cls: 'bg-rose-950/60 text-rose-300 border-rose-800', icon: <AlertCircle className="w-3 h-3" /> },
     cancelled: { label: 'Cancelled', cls: 'bg-zinc-800 text-zinc-400 border-zinc-700', icon: <XCircle className="w-3 h-3" /> },
+    expired: { label: 'Expired', cls: 'bg-zinc-800 text-zinc-400 border-zinc-700', icon: <Clock className="w-3 h-3" /> },
   };
   const c = cfg[state] || cfg.queued;
   return (
@@ -64,6 +65,7 @@ export function JobCard({ job, onRemove, onCancel, onRetry }) {
   const isCompleted = job.state === 'completed';
   const isPartial = job.state === 'completed_with_errors';
   const isFailed = job.state === 'failed';
+  const isExpired = job.state === 'expired';
   const isDone = isCompleted || isPartial;
 
   useEffect(() => {
@@ -151,14 +153,14 @@ export function JobCard({ job, onRemove, onCancel, onRetry }) {
           <div className="flex items-center gap-2 shrink-0">
             <StateBadge state={job.state} progress={job.progress_percent} />
 
-            {isCompleted && !isPlaylist && (
+            {!isExpired && isCompleted && !isPlaylist && (
               <a href={getDownloadFileUrl(job.id)} download={job.output_filename}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium transition cursor-pointer">
                 <Download className="w-3.5 h-3.5" />Save
               </a>
             )}
 
-            {isDone && isPlaylist && (job.completed_item_count || 0) > 0 && (
+            {!isExpired && isDone && isPlaylist && (job.completed_item_count || 0) > 0 && (
               <a href={getArchiveUrl(job.id)} download
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium transition cursor-pointer">
                 <Archive className="w-3.5 h-3.5" />ZIP
@@ -212,7 +214,7 @@ export function JobCard({ job, onRemove, onCancel, onRetry }) {
                 {job.state === 'downloading' && 'Retrieving media stream…'}
                 {job.state === 'processing' && (job.type === 'audio' ? 'Transcoding with FFmpeg…' : 'Remuxing video…')}
                 {job.state === 'zipping' && 'Building ZIP archive…'}
-                {job.state === 'queued' && 'Waiting in queue…'}
+                {job.state === 'queued' && 'Queued — waiting for a free slot'}
                 {job.state === 'inspecting' && 'Inspecting playlist…'}
               </span>
               <span className="text-zinc-200">{Math.round(job.progress_percent || 0)}%</span>

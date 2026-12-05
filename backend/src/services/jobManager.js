@@ -292,6 +292,16 @@ export function getPlaylistItems(jobId) {
     .all(jobId);
 }
 
+export async function enforceMaxFileSize(fileSizeBytes, outputFilePath) {
+  const maxBytes = getEnv().MAX_FILE_SIZE_MB * 1024 * 1024;
+  if (fileSizeBytes > maxBytes) {
+    try {
+      await fs.unlink(outputFilePath);
+    } catch (e) {}
+    throw new Error('File exceeds the size limit');
+  }
+}
+
 export function pickDownloadedVideoFile(files, prefix) {
   const matches = (files || []).filter((f) => f.startsWith(prefix));
   if (matches.length === 0) {
@@ -396,6 +406,8 @@ export async function processAudioJob(jobId) {
       await fs.unlink(rawFilePath);
     } catch (e) {}
 
+    await enforceMaxFileSize(probe.size, outputFilePath);
+
     const completedJob = updateJob(jobId, {
       state: 'completed',
       progress_percent: 100,
@@ -484,6 +496,7 @@ export async function processVideoJob(jobId) {
     if (signal.aborted || getJob(jobId)?.state === 'cancelled') return;
 
     const probe = await probeMedia(outputFilePath);
+    await enforceMaxFileSize(probe.size, outputFilePath);
 
     const completedJob = updateJob(jobId, {
       state: 'completed',
@@ -554,6 +567,7 @@ async function processOneAudioItem(itemId, itemUrl, itemTitle, jobId, jobDir, fo
 
     const probe = await probeMedia(outputFilePath);
     try { await fs.unlink(rawFilePath); } catch (e) {}
+    await enforceMaxFileSize(probe.size, outputFilePath);
 
     updatePlaylistItem(itemId, {
       state: 'completed',
@@ -607,6 +621,7 @@ async function processOneVideoItem(itemId, itemUrl, itemTitle, jobId, jobDir, qu
     if (signal?.aborted) throw new Error('Cancelled');
 
     const probe = await probeMedia(outputFilePath);
+    await enforceMaxFileSize(probe.size, outputFilePath);
 
     updatePlaylistItem(itemId, {
       state: 'completed',

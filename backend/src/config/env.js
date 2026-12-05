@@ -53,16 +53,20 @@ export const envSchema = z.object({
   DB_PATH: z.string().default(path.join(projectRoot, 'data', 'mediaflow.db')),
   MAX_FILE_SIZE_MB: z.coerce.number().positive().default(1024),
   MAX_STORAGE_GB: z.coerce.number().positive().default(10),
+  MIN_FREE_DISK_GB: z.coerce.number().nonnegative().default(2),
   FILE_TTL_HOURS: z.coerce.number().positive().default(24),
+  JOB_RECORD_TTL_DAYS: z.coerce.number().int().positive().default(7),
   CLEANUP_INTERVAL_MINUTES: z.coerce.number().positive().default(30),
 
   // Job Engine Limits
   MAX_PLAYLIST_ITEMS: z.coerce.number().int().positive().default(100),
   MAX_CONCURRENT_JOBS: z.coerce.number().int().positive().default(2),
+  MAX_CONCURRENT_INSPECTIONS: z.coerce.number().int().positive().default(3),
   MAX_QUEUED_JOBS: z.coerce.number().int().positive().default(50),
   MAX_JOBS_PER_USER: z.coerce.number().int().positive().default(3),
   MAX_SSE_PER_USER: z.coerce.number().int().positive().default(5),
   JOB_TIMEOUT_MINUTES: z.coerce.number().int().positive().default(120),
+  HEALTH_DETAILS: z.string().optional().default(''),
 
   // External Executables
   YT_DLP_PATH: z.string().default('yt-dlp'),

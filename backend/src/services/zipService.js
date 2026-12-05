@@ -4,6 +4,7 @@ import path from 'node:path';
 import { getDatabase } from '../database/index.js';
 import { logger } from '../middleware/logger.js';
 import { sanitizeFilename } from '../utils/sanitize.js';
+import { formatContentDisposition } from '../utils/httpHeaders.js';
 
 /**
  * Retrieves all completed playlist_items for the given job.
@@ -52,16 +53,20 @@ export function streamPlaylistZip(jobId, archiveName, res) {
     const zipFilename = `${safeName}.zip`;
 
     res.setHeader('Content-Type', 'application/zip');
-    res.setHeader(
-      'Content-Disposition',
-      `attachment; filename="${encodeURIComponent(zipFilename)}"`
-    );
+    res.setHeader('Content-Disposition', formatContentDisposition(zipFilename));
     res.setHeader('Transfer-Encoding', 'chunked');
     res.setHeader('Cache-Control', 'no-store');
 
     const archive = archiver('zip', {
       zlib: { level: 0 }, // Store-only — media files are already compressed
     });
+
+    const onClose = () => {
+      if (!res.writableFinished) {
+        archive.abort();
+      }
+    };
+    res.on('close', onClose);
 
     let filesAdded = 0;
     let archiveSize = 0;
@@ -82,11 +87,16 @@ export function streamPlaylistZip(jobId, archiveName, res) {
     });
 
     archive.on('error', (err) => {
+      res.off('close', onClose);
       logger.error({ jobId, err: err.message }, 'archiver error during ZIP stream');
+      if (res.headersSent && !res.writableEnded) {
+        res.end();
+      }
       reject(err);
     });
 
     archive.on('finish', () => {
+      res.off('close', onClose);
       logger.info({ jobId, zipFilename, filesAdded, archiveSize }, 'ZIP archive stream completed');
       resolve({ filesAdded, archiveSize });
     });

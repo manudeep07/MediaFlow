@@ -19,6 +19,7 @@ export function StatusBanner({ health, error }) {
 
   const { node, database, binaries, configuration, status } = health;
   const isHealthy = status === 'healthy';
+  const hasDetails = Boolean(node && database && binaries && configuration);
 
   return (
     <div className="space-y-4 my-6">
@@ -55,6 +56,7 @@ export function StatusBanner({ health, error }) {
       </div>
 
       {/* Grid of Diagnostics */}
+      {hasDetails && (
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
         {/* External Binaries Card */}
         <div className="bg-zinc-900/50 border border-zinc-800/80 rounded-xl p-4">
@@ -158,6 +160,7 @@ export function StatusBanner({ health, error }) {
           </div>
         </div>
       </div>
+      )}
     </div>
   );
 }

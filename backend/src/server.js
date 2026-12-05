@@ -2,6 +2,7 @@ import { createApp } from './app.js';
 import { getEnv } from './config/env.js';
 import { initDatabase, closeDatabase } from './database/index.js';
 import { recoverInterruptedJobs } from './services/jobManager.js';
+import { startCleanupScheduler, stopCleanupScheduler } from './services/cleanupService.js';
 import { buildYtdlpAuthArgs } from './adapters/ytdlpAdapter.js';
 import { logger } from './middleware/logger.js';
 
@@ -23,6 +24,8 @@ try {
 
 const app = createApp();
 
+startCleanupScheduler();
+
 const server = app.listen(env.PORT, env.HOST, () => {
   logger.info(
     `MediaFlow backend server running at http://${env.HOST}:${env.PORT}`
@@ -31,6 +34,7 @@ const server = app.listen(env.PORT, env.HOST, () => {
 
 function gracefulShutdown(signal) {
   logger.info(`Received ${signal}, closing server gracefully...`);
+  stopCleanupScheduler();
   server.close(() => {
     closeDatabase();
     logger.info('Closed HTTP server and SQLite database connection.');

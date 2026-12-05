@@ -142,8 +142,17 @@ export async function getHealth(req, res) {
     binaries.ffmpeg.available &&
     binaries.ffprobe.available;
 
-  res.status(isHealthy ? 200 : 200).json({
-    status: isHealthy ? 'healthy' : 'degraded',
+  const status = isHealthy ? 'healthy' : 'degraded';
+
+  if (process.env.NODE_ENV === 'production' && env.HEALTH_DETAILS !== 'true') {
+    return res.status(200).json({
+      success: true,
+      status,
+    });
+  }
+
+  res.status(200).json({
+    status,
     node: nodeStatus,
     database: dbStatus,
     binaries,

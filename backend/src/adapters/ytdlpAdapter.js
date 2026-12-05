@@ -255,6 +255,7 @@ export function downloadAudioStream(url, tempOutputPath, onProgress, options = {
       cookiesPath: env.YT_DLP_COOKIES_PATH,
       jsRuntime: env.YT_DLP_JS_RUNTIME,
     }),
+    '--max-filesize', `${env.MAX_FILE_SIZE_MB}M`,
     '--socket-timeout', '30',
     '-o', tempOutputPath,
     '--newline',
@@ -319,15 +320,17 @@ export function buildVideoFormatSpec(quality) {
 export function buildVideoDownloadArgs(
   url,
   tempOutputPath,
-  { quality, ffmpegPath, cookiesPath, jsRuntime } = {}
+  { quality, ffmpegPath, cookiesPath, jsRuntime, maxFileSizeMb } = {}
 ) {
   const formatSpec = buildVideoFormatSpec(quality);
+  const effectiveMaxSizeMb = maxFileSizeMb ?? getEnv().MAX_FILE_SIZE_MB;
   const args = [
     '-f', formatSpec,
     '--no-playlist',
     '--no-exec',
     '--ignore-config',
     ...buildYtdlpAuthArgs({ cookiesPath, jsRuntime }),
+    '--max-filesize', `${effectiveMaxSizeMb}M`,
     '--socket-timeout', '30',
   ];
 
@@ -355,6 +358,7 @@ export function downloadVideoStream(url, tempOutputPath, options = {}, onProgres
     ffmpegPath: env.FFMPEG_PATH,
     cookiesPath: env.YT_DLP_COOKIES_PATH,
     jsRuntime: env.YT_DLP_JS_RUNTIME,
+    maxFileSizeMb: env.MAX_FILE_SIZE_MB,
   });
 
   logger.info(

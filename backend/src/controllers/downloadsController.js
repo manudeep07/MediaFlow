@@ -15,6 +15,8 @@ import {
 } from '../services/jobManager.js';
 import { enqueueJob, getQueueStats } from '../services/jobQueue.js';
 import { streamPlaylistZip } from '../services/zipService.js';
+import { getStorageRoot, getStorageUsage } from '../services/storageService.js';
+import { formatContentDisposition, parseByteRange } from '../utils/httpHeaders.js';
 import { getEnv } from '../config/env.js';
 import { logger } from '../middleware/logger.js';
 
@@ -49,6 +51,29 @@ export async function createDownloadHandler(req, res) {
     const targetUrl = req.validatedMedia?.url || payload.url;
 
     const env = getEnv();
+
+    // Storage admission checks (cached usage + free disk space)
+    const storageRoot = getStorageRoot();
+    const maxStorageBytes = env.MAX_STORAGE_GB * 1024 * 1024 * 1024;
+    const currentUsage = await getStorageUsage();
+    let freeDiskBytes = Infinity;
+    try {
+      const stats = fs.statfsSync(storageRoot);
+      freeDiskBytes = stats.bavail * stats.bsize;
+    } catch (err) {
+      logger.warn({ storageRoot, err: err.message }, 'statfsSync failed during admission check');
+    }
+
+    const minFreeBytes = env.MIN_FREE_DISK_GB * 1024 * 1024 * 1024;
+    if (currentUsage >= maxStorageBytes || freeDiskBytes < minFreeBytes) {
+      return res.status(503).json({
+        success: false,
+        error: {
+          code: 'STORAGE_FULL',
+          message: 'Server storage is currently full. Please try again later.',
+        },
+      });
+    }
 
     if (getQueueStats().queued >= env.MAX_QUEUED_JOBS) {
       return res.status(429).json({
@@ -133,6 +158,13 @@ export function downloadFileHandler(req, res) {
     });
   }
 
+  if (job.state === 'expired') {
+    return res.status(410).json({
+      success: false,
+      error: { code: 'FILE_EXPIRED', message: 'This download has expired and its file has been removed' },
+    });
+  }
+
   if (job.state !== 'completed') {
     return res.status(400).json({
       success: false,
@@ -152,7 +184,7 @@ export function downloadFileHandler(req, res) {
   const range = req.headers.range;
 
   // Determine MIME type
-  const ext = path.extname(job.output_filename).toLowerCase();
+  const ext = path.extname(job.output_filename || '').toLowerCase();
   const mimeTypes = {
     '.mp3': 'audio/mpeg',
     '.m4a': 'audio/mp4',
@@ -161,14 +193,19 @@ export function downloadFileHandler(req, res) {
   };
   const contentType = mimeTypes[ext] || 'application/octet-stream';
 
-  res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(job.output_filename)}"`);
+  res.setHeader('Content-Disposition', formatContentDisposition(job.output_filename));
   res.setHeader('Accept-Ranges', 'bytes');
 
-  // Handle HTTP Range Requests for streaming media players
+  let stream;
   if (range) {
-    const parts = range.replace(/bytes=/, '').split('-');
-    const start = parseInt(parts[0], 10);
-    const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
+    const parsedRange = parseByteRange(range, fileSize);
+    if (!parsedRange) {
+      res.status(416);
+      res.setHeader('Content-Range', `bytes */${fileSize}`);
+      return res.end();
+    }
+
+    const { start, end } = parsedRange;
     const chunkSize = end - start + 1;
 
     res.status(206);
@@ -176,16 +213,29 @@ export function downloadFileHandler(req, res) {
     res.setHeader('Content-Length', chunkSize);
     res.setHeader('Content-Type', contentType);
 
-    const stream = fs.createReadStream(job.output_path, { start, end });
-    stream.pipe(res);
+    stream = fs.createReadStream(job.output_path, { start, end });
   } else {
     res.status(200);
     res.setHeader('Content-Length', fileSize);
     res.setHeader('Content-Type', contentType);
 
-    const stream = fs.createReadStream(job.output_path);
-    stream.pipe(res);
+    stream = fs.createReadStream(job.output_path);
   }
+
+  res.on('close', () => {
+    if (!stream.destroyed) {
+      stream.destroy();
+    }
+  });
+
+  stream.on('error', (err) => {
+    logger.error({ jobId: id, err: err.message }, 'Error streaming download file');
+    if (!res.writableEnded) {
+      res.end();
+    }
+  });
+
+  stream.pipe(res);
 }
 
 export async function deleteDownloadHandler(req, res) {
@@ -254,6 +304,13 @@ export async function downloadArchiveHandler(req, res) {
     });
   }
 
+  if (job.state === 'expired') {
+    return res.status(410).json({
+      success: false,
+      error: { code: 'FILE_EXPIRED', message: 'This archive has expired and its files have been removed' },
+    });
+  }
+
   const readyStates = ['completed', 'completed_with_errors'];
   if (!readyStates.includes(job.state)) {
     return res.status(400).json({
@@ -300,7 +357,7 @@ export async function cancelDownloadHandler(req, res) {
     });
   }
 
-  const nonCancellableStates = ['completed', 'completed_with_errors', 'failed', 'cancelled'];
+  const nonCancellableStates = ['completed', 'completed_with_errors', 'failed', 'cancelled', 'expired'];
   if (nonCancellableStates.includes(job.state)) {
     return res.status(400).json({
       success: false,
