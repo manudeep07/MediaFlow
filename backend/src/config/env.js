@@ -45,6 +45,7 @@ export const envSchema = z.object({
   // External Executables
   YT_DLP_PATH: z.string().default('yt-dlp'),
   YT_DLP_COOKIES_PATH: z.string().default(''),
+  YT_DLP_JS_RUNTIME: z.string().default(''),
   FFMPEG_PATH: z.string().default('ffmpeg'),
   FFPROBE_PATH: z.string().default('ffprobe'),
 });

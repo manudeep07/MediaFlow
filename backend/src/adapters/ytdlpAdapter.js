@@ -1,7 +1,22 @@
 
+import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { getEnv } from '../config/env.js';
 import { logger } from '../middleware/logger.js';
+
+export function buildYtdlpAuthArgs({ cookiesPath, jsRuntime } = {}) {
+  const args = [];
+
+  if (typeof jsRuntime === 'string' && jsRuntime.trim() !== '') {
+    args.push('--js-runtimes', jsRuntime);
+  }
+
+  if (typeof cookiesPath === 'string' && cookiesPath.trim() !== '' && fs.existsSync(cookiesPath)) {
+    args.push('--cookies', cookiesPath);
+  }
+
+  return args;
+}
 
 export function parseFormats(formats = []) {
   const resolutionsMap = new Map();
@@ -58,10 +73,10 @@ export async function inspectMedia(url) {
     '--flat-playlist',
     '--no-exec',
     '--ignore-config',
-    '--js-runtimes',
-    'node:/usr/bin/node',
-    '--cookies',
-    '/home/ubuntu/cookies.txt',
+    ...buildYtdlpAuthArgs({
+      cookiesPath: env.YT_DLP_COOKIES_PATH,
+      jsRuntime: env.YT_DLP_JS_RUNTIME,
+    }),
     '--socket-timeout',
     '30',
     '--',
@@ -226,10 +241,10 @@ export function downloadAudioStream(url, tempOutputPath, onProgress, options = {
     '--no-playlist',
     '--no-exec',
     '--ignore-config',
-    '--js-runtimes',
-    'node:/usr/bin/node',
-    '--cookies',
-    '/home/ubuntu/cookies.txt',
+    ...buildYtdlpAuthArgs({
+      cookiesPath: env.YT_DLP_COOKIES_PATH,
+      jsRuntime: env.YT_DLP_JS_RUNTIME,
+    }),
     '--socket-timeout', '30',
     '-o', tempOutputPath,
     '--newline',
@@ -291,17 +306,18 @@ export function buildVideoFormatSpec(quality) {
   return 'bestvideo+bestaudio/best';
 }
 
-export function buildVideoDownloadArgs(url, tempOutputPath, { quality, ffmpegPath } = {}) {
+export function buildVideoDownloadArgs(
+  url,
+  tempOutputPath,
+  { quality, ffmpegPath, cookiesPath, jsRuntime } = {}
+) {
   const formatSpec = buildVideoFormatSpec(quality);
   const args = [
     '-f', formatSpec,
     '--no-playlist',
     '--no-exec',
     '--ignore-config',
-    '--js-runtimes',
-    'node:/usr/bin/node',
-    '--cookies',
-    '/home/ubuntu/cookies.txt',
+    ...buildYtdlpAuthArgs({ cookiesPath, jsRuntime }),
     '--socket-timeout', '30',
   ];
 
@@ -327,6 +343,8 @@ export function downloadVideoStream(url, tempOutputPath, options = {}, onProgres
   const args = buildVideoDownloadArgs(url, tempOutputPath, {
     quality: options.quality,
     ffmpegPath: env.FFMPEG_PATH,
+    cookiesPath: env.YT_DLP_COOKIES_PATH,
+    jsRuntime: env.YT_DLP_JS_RUNTIME,
   });
 
   logger.info(
