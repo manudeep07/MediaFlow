@@ -41,7 +41,8 @@ describe('Downloads API (/api/downloads)', () => {
   });
 
   it('creates and lists a single audio download job', async () => {
-    const res = await request(app)
+    const agent = request.agent(app);
+    const res = await agent
       .post('/api/downloads')
       .send({
         url: 'https://archive.org/details/test_audio',
@@ -62,21 +63,22 @@ describe('Downloads API (/api/downloads)', () => {
     const jobId = res.body.data.id;
 
     // Retrieve by ID
-    const getRes = await request(app).get(`/api/downloads/${jobId}`);
+    const getRes = await agent.get(`/api/downloads/${jobId}`);
     expect(getRes.status).toBe(200);
     expect(getRes.body.data.id).toBe(jobId);
     expect(getRes.body.data.title).toBe('Test Audio Track');
 
     // List jobs
-    const listRes = await request(app).get('/api/downloads');
+    const listRes = await agent.get('/api/downloads');
     expect(listRes.status).toBe(200);
     expect(Array.isArray(listRes.body.data)).toBe(true);
     expect(listRes.body.data.some((j) => j.id === jobId)).toBe(true);
   });
 
   it('returns 400 when attempting to download an uncompleted file', async () => {
+    const agent = request.agent(app);
     // Create an uncompleted job
-    const createRes = await request(app)
+    const createRes = await agent
       .post('/api/downloads')
       .send({
         url: 'https://archive.org/details/test_uncompleted',
@@ -89,7 +91,7 @@ describe('Downloads API (/api/downloads)', () => {
 
     const jobId = createRes.body.data.id;
 
-    const fileRes = await request(app).get(`/api/downloads/${jobId}/file`);
+    const fileRes = await agent.get(`/api/downloads/${jobId}/file`);
     expect(fileRes.status).toBe(400);
     expect(fileRes.body.error.code).toBe('JOB_NOT_COMPLETED');
   });

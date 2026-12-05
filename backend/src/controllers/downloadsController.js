@@ -3,17 +3,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   createJob,
-  getJob,
+  getJobForOwner,
   listJobs,
   deleteJob,
   cancelJob,
   retryJob,
-  processAudioJob,
-  processVideoJob,
-  processPlaylistAudioJob,
-  processPlaylistVideoJob,
   getPlaylistItems,
+  countActiveJobsForOwner,
+  toPublicJob,
+  toPublicItem,
 } from '../services/jobManager.js';
+import { enqueueJob, getQueueStats } from '../services/jobQueue.js';
 import { streamPlaylistZip } from '../services/zipService.js';
 import { getEnv } from '../config/env.js';
 import { logger } from '../middleware/logger.js';
@@ -50,52 +50,40 @@ export async function createDownloadHandler(req, res) {
 
     const env = getEnv();
 
-    // Check concurrency limit
-    const allJobs = listJobs(100);
-    const activeJobs = allJobs.filter((j) =>
-      ['downloading', 'processing', 'zipping'].includes(j.state)
-    );
-
-    if (activeJobs.length >= env.MAX_CONCURRENT_JOBS) {
+    if (getQueueStats().queued >= env.MAX_QUEUED_JOBS) {
       return res.status(429).json({
         success: false,
         error: {
-          code: 'MAX_CONCURRENT_JOBS_EXCEEDED',
-          message: `Server reached max concurrent job limit (${env.MAX_CONCURRENT_JOBS}). Please wait for active jobs to complete.`,
+          code: 'QUEUE_FULL',
+          message: 'Download queue is full. Please try again shortly.',
         },
       });
     }
 
-    // Create job record in SQLite
+    if (countActiveJobsForOwner(req.ownerId) >= env.MAX_JOBS_PER_USER) {
+      return res.status(429).json({
+        success: false,
+        error: {
+          code: 'TOO_MANY_JOBS',
+          message: `You already have ${env.MAX_JOBS_PER_USER} active or queued jobs. Wait for one to finish before starting another.`,
+        },
+      });
+    }
+
+    // Create job record in SQLite synchronously and enqueue
     const job = createJob({
       ...payload,
       url: targetUrl,
+      ownerId: req.ownerId,
     });
 
     logger.info({ jobId: job.id, type: job.type, scope: job.scope }, 'Created download job');
 
-    // Launch background processing
-    if (job.type === 'audio' && job.scope === 'single') {
-      processAudioJob(job.id).catch((err) => {
-        logger.error({ jobId: job.id, err: err.message }, 'Unhandled error in processAudioJob');
-      });
-    } else if (job.type === 'video' && job.scope === 'single') {
-      processVideoJob(job.id).catch((err) => {
-        logger.error({ jobId: job.id, err: err.message }, 'Unhandled error in processVideoJob');
-      });
-    } else if (job.type === 'audio' && job.scope === 'playlist') {
-      processPlaylistAudioJob(job.id).catch((err) => {
-        logger.error({ jobId: job.id, err: err.message }, 'Unhandled error in processPlaylistAudioJob');
-      });
-    } else if (job.type === 'video' && job.scope === 'playlist') {
-      processPlaylistVideoJob(job.id).catch((err) => {
-        logger.error({ jobId: job.id, err: err.message }, 'Unhandled error in processPlaylistVideoJob');
-      });
-    }
+    enqueueJob(job.id);
 
     return res.status(201).json({
       success: true,
-      data: job,
+      data: toPublicJob(job),
     });
   } catch (err) {
     logger.error({ err }, 'Error in createDownloadHandler');
@@ -110,16 +98,16 @@ export async function createDownloadHandler(req, res) {
 }
 
 export function listDownloadsHandler(req, res) {
-  const jobs = listJobs(50);
+  const jobs = listJobs(50, req.ownerId);
   return res.status(200).json({
     success: true,
-    data: jobs,
+    data: jobs.map(toPublicJob),
   });
 }
 
 export function getDownloadStatusHandler(req, res) {
   const { id } = req.params;
-  const job = getJob(id);
+  const job = getJobForOwner(id, req.ownerId);
 
   if (!job) {
     return res.status(404).json({
@@ -130,13 +118,13 @@ export function getDownloadStatusHandler(req, res) {
 
   return res.status(200).json({
     success: true,
-    data: job,
+    data: toPublicJob(job),
   });
 }
 
 export function downloadFileHandler(req, res) {
   const { id } = req.params;
-  const job = getJob(id);
+  const job = getJobForOwner(id, req.ownerId);
 
   if (!job) {
     return res.status(404).json({
@@ -202,7 +190,7 @@ export function downloadFileHandler(req, res) {
 
 export async function deleteDownloadHandler(req, res) {
   const { id } = req.params;
-  const job = getJob(id);
+  const job = getJobForOwner(id, req.ownerId);
 
   if (!job) {
     return res.status(404).json({
@@ -224,7 +212,7 @@ export async function deleteDownloadHandler(req, res) {
  */
 export function getPlaylistItemsHandler(req, res) {
   const { id } = req.params;
-  const job = getJob(id);
+  const job = getJobForOwner(id, req.ownerId);
 
   if (!job) {
     return res.status(404).json({
@@ -241,7 +229,7 @@ export function getPlaylistItemsHandler(req, res) {
   }
 
   const items = getPlaylistItems(id);
-  return res.status(200).json({ success: true, data: items });
+  return res.status(200).json({ success: true, data: items.map(toPublicItem) });
 }
 
 /**
@@ -250,7 +238,7 @@ export function getPlaylistItemsHandler(req, res) {
  */
 export async function downloadArchiveHandler(req, res) {
   const { id } = req.params;
-  const job = getJob(id);
+  const job = getJobForOwner(id, req.ownerId);
 
   if (!job) {
     return res.status(404).json({
@@ -303,7 +291,7 @@ export async function downloadArchiveHandler(req, res) {
  */
 export async function cancelDownloadHandler(req, res) {
   const { id } = req.params;
-  const job = getJob(id);
+  const job = getJobForOwner(id, req.ownerId);
 
   if (!job) {
     return res.status(404).json({
@@ -327,13 +315,13 @@ export async function cancelDownloadHandler(req, res) {
     const cancelledJob = await cancelJob(id);
     return res.status(200).json({
       success: true,
-      data: cancelledJob,
+      data: toPublicJob(cancelledJob),
     });
   } catch (err) {
     logger.error({ id, err: err.message }, 'Failed to cancel job');
     return res.status(err.status || 500).json({
       success: false,
-      error: { code: 'CANCEL_ERROR', message: err.message },
+      error: { code: err.code || 'CANCEL_ERROR', message: err.message },
     });
   }
 }
@@ -344,7 +332,7 @@ export async function cancelDownloadHandler(req, res) {
  */
 export async function retryDownloadHandler(req, res) {
   const { id } = req.params;
-  const job = getJob(id);
+  const job = getJobForOwner(id, req.ownerId);
 
   if (!job) {
     return res.status(404).json({
@@ -367,13 +355,13 @@ export async function retryDownloadHandler(req, res) {
     const retriedJob = await retryJob(id);
     return res.status(200).json({
       success: true,
-      data: retriedJob,
+      data: toPublicJob(retriedJob),
     });
   } catch (err) {
     logger.error({ id, err: err.message }, 'Failed to retry job');
     return res.status(err.status || 500).json({
       success: false,
-      error: { code: 'RETRY_ERROR', message: err.message },
+      error: { code: err.code || 'RETRY_ERROR', message: err.message },
     });
   }
 }

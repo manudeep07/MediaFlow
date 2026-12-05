@@ -11,7 +11,20 @@ import { sanitizeFilename } from '../utils/sanitize.js';
 import { logger } from '../middleware/logger.js';
 import { inspectMedia } from '../adapters/ytdlpAdapter.js';
 import { broadcastJobEvent } from './sseManager.js';
+import { getEnv } from '../config/env.js';
+import { enqueueJob, removeFromQueue, getQueueStats } from './jobQueue.js';
 
+export function toPublicJob(job) {
+  if (!job) return job;
+  const { owner_id, output_path, archive_path, ...publicJob } = job;
+  return publicJob;
+}
+
+export function toPublicItem(item) {
+  if (!item) return item;
+  const { owner_id, output_path, archive_path, ...publicItem } = item;
+  return publicItem;
+}
 
 export function createJob(data) {
   const db = getDatabase();
@@ -19,16 +32,17 @@ export function createJob(data) {
 
   const stmt = db.prepare(`
     INSERT INTO jobs (
-      id, url, type, scope, format, quality, state,
+      id, owner_id, url, type, scope, format, quality, state,
       title, thumbnail, duration, item_count, current_item_index
     ) VALUES (
-      ?, ?, ?, ?, ?, ?, 'queued',
+      ?, ?, ?, ?, ?, ?, ?, 'queued',
       ?, ?, ?, ?, ?
     )
   `);
 
   stmt.run(
     id,
+    data.ownerId || null,
     data.url,
     data.type || 'audio',
     data.scope || 'single',
@@ -50,10 +64,35 @@ export function getJob(id) {
   return stmt.get(id);
 }
 
-export function listJobs(limit = 50) {
+export function getJobForOwner(id, ownerId) {
+  if (!ownerId) return undefined;
+  const job = getJob(id);
+  if (!job || job.owner_id !== ownerId) {
+    return undefined;
+  }
+  return job;
+}
+
+export function listJobs(limit = 50, ownerId = null) {
+  if (!ownerId) return [];
   const db = getDatabase();
-  const stmt = db.prepare('SELECT * FROM jobs ORDER BY created_at DESC LIMIT ?');
-  return stmt.all(limit);
+  const stmt = db.prepare(
+    'SELECT * FROM jobs WHERE owner_id = ? ORDER BY created_at DESC LIMIT ?'
+  );
+  return stmt.all(ownerId, limit);
+}
+
+export function countActiveJobsForOwner(ownerId) {
+  if (!ownerId) return 0;
+  const db = getDatabase();
+  const row = db
+    .prepare(
+      `SELECT COUNT(*) as count FROM jobs
+       WHERE owner_id = ?
+         AND state IN ('queued', 'inspecting', 'downloading', 'processing', 'zipping')`
+    )
+    .get(ownerId);
+  return row?.count || 0;
 }
 
 export function updateJob(id, fields = {}) {
@@ -77,7 +116,7 @@ export function updateJob(id, fields = {}) {
     if (state === 'completed' || state === 'completed_with_errors') eventType = 'job:completed';
     else if (state === 'failed') eventType = 'job:failed';
     else if (state === 'cancelled') eventType = 'job:cancelled';
-    broadcastJobEvent(id, eventType, updated);
+    broadcastJobEvent(id, eventType, toPublicJob(updated), updated.owner_id);
   }
 
   return updated;
@@ -85,13 +124,20 @@ export function updateJob(id, fields = {}) {
 
 const activeJobControllers = new Map();
 
-export async function deleteJob(id) {
-  const db = getDatabase();
-  const controller = activeJobControllers.get(id);
+export function abortActiveJob(jobId) {
+  const controller = activeJobControllers.get(jobId);
   if (controller) {
     try { controller.abort(); } catch (e) {}
-    activeJobControllers.delete(id);
+    activeJobControllers.delete(jobId);
+    return true;
   }
+  return false;
+}
+
+export async function deleteJob(id) {
+  const db = getDatabase();
+  removeFromQueue(id);
+  abortActiveJob(id);
   await cleanupJobDirectory(id);
   db.prepare('DELETE FROM jobs WHERE id = ?').run(id);
   return { success: true, id };
@@ -112,11 +158,8 @@ export async function cancelJob(id) {
     throw error;
   }
 
-  const controller = activeJobControllers.get(id);
-  if (controller) {
-    try { controller.abort(); } catch (e) {}
-    activeJobControllers.delete(id);
-  }
+  removeFromQueue(id);
+  abortActiveJob(id);
 
   const cancelled = updateJob(id, {
     state: 'cancelled',
@@ -140,6 +183,23 @@ export async function retryJob(id) {
   if (job.state !== 'failed' && job.state !== 'cancelled') {
     const error = new Error(`Only failed or cancelled jobs can be retried (current state: '${job.state}')`);
     error.status = 400;
+    throw error;
+  }
+
+  const env = getEnv();
+  if (getQueueStats().queued >= env.MAX_QUEUED_JOBS) {
+    const error = new Error('Download queue is full. Please try again shortly.');
+    error.status = 429;
+    error.code = 'QUEUE_FULL';
+    throw error;
+  }
+
+  if (job.owner_id && countActiveJobsForOwner(job.owner_id) >= env.MAX_JOBS_PER_USER) {
+    const error = new Error(
+      `You already have ${env.MAX_JOBS_PER_USER} active or queued jobs. Wait for one to finish before starting another.`
+    );
+    error.status = 429;
+    error.code = 'TOO_MANY_JOBS';
     throw error;
   }
 
@@ -172,27 +232,7 @@ export async function retryJob(id) {
     `).run(id);
   }
 
-  if (job.scope === 'playlist') {
-    if (job.type === 'video') {
-      processPlaylistVideoJob(id).catch((err) => {
-        logger.error({ err: err.message, id }, 'Unhandled failure in retried playlist video job');
-      });
-    } else {
-      processPlaylistAudioJob(id).catch((err) => {
-        logger.error({ err: err.message, id }, 'Unhandled failure in retried playlist audio job');
-      });
-    }
-  } else {
-    if (job.type === 'video') {
-      processVideoJob(id).catch((err) => {
-        logger.error({ err: err.message, id }, 'Unhandled failure in retried single video job');
-      });
-    } else {
-      processAudioJob(id).catch((err) => {
-        logger.error({ err: err.message, id }, 'Unhandled failure in retried single audio job');
-      });
-    }
-  }
+  enqueueJob(id);
 
   return getJob(id);
 }
@@ -302,6 +342,7 @@ export async function processAudioJob(jobId) {
   const signal = controller.signal;
 
   try {
+    await cleanupJobDirectory(jobId);
     const jobDir = await createJobDirectory(jobId);
 
     if (signal.aborted || getJob(jobId)?.state === 'cancelled') return;
@@ -368,8 +409,9 @@ export async function processAudioJob(jobId) {
     logger.info({ jobId, outputFilename, size: probe.size }, 'Audio job completed successfully');
     return completedJob;
   } catch (err) {
-    if (signal.aborted || getJob(jobId)?.state === 'cancelled') {
-      logger.info({ jobId }, 'Audio job execution stopped due to cancellation');
+    const currentState = getJob(jobId)?.state;
+    if (signal.aborted || currentState === 'cancelled' || currentState === 'failed') {
+      logger.info({ jobId }, 'Job execution stopped due to cancellation or timeout');
       return;
     }
     logger.error({ jobId, err: err.message }, 'Audio job failed');
@@ -399,6 +441,7 @@ export async function processVideoJob(jobId) {
   const signal = controller.signal;
 
   try {
+    await cleanupJobDirectory(jobId);
     const jobDir = await createJobDirectory(jobId);
 
     if (signal.aborted || getJob(jobId)?.state === 'cancelled') return;
@@ -455,8 +498,9 @@ export async function processVideoJob(jobId) {
     logger.info({ jobId, outputFilename, size: probe.size, resolution: probe.resolution }, 'Video job completed successfully');
     return completedJob;
   } catch (err) {
-    if (signal.aborted || getJob(jobId)?.state === 'cancelled') {
-      logger.info({ jobId }, 'Video job execution stopped due to cancellation');
+    const currentState = getJob(jobId)?.state;
+    if (signal.aborted || currentState === 'cancelled' || currentState === 'failed') {
+      logger.info({ jobId }, 'Job execution stopped due to cancellation or timeout');
       return;
     }
     logger.error({ jobId, err: err.message }, 'Video job failed');
@@ -596,6 +640,7 @@ export async function processPlaylistAudioJob(jobId) {
   const signal = controller.signal;
 
   try {
+    await cleanupJobDirectory(jobId);
     const jobDir = await createJobDirectory(jobId);
 
     if (signal.aborted || getJob(jobId)?.state === 'cancelled') return;
@@ -700,8 +745,9 @@ export async function processPlaylistAudioJob(jobId) {
     );
     return completedJob;
   } catch (err) {
-    if (signal.aborted || getJob(jobId)?.state === 'cancelled') {
-      logger.info({ jobId }, 'Playlist audio job halted due to cancellation');
+    const currentState = getJob(jobId)?.state;
+    if (signal.aborted || currentState === 'cancelled' || currentState === 'failed') {
+      logger.info({ jobId }, 'Job execution stopped due to cancellation or timeout');
       return;
     }
     logger.error({ jobId, err: err.message }, 'Playlist audio job failed');
@@ -729,6 +775,7 @@ export async function processPlaylistVideoJob(jobId) {
   const signal = controller.signal;
 
   try {
+    await cleanupJobDirectory(jobId);
     const jobDir = await createJobDirectory(jobId);
 
     if (signal.aborted || getJob(jobId)?.state === 'cancelled') return;
@@ -832,8 +879,9 @@ export async function processPlaylistVideoJob(jobId) {
     );
     return completedJob;
   } catch (err) {
-    if (signal.aborted || getJob(jobId)?.state === 'cancelled') {
-      logger.info({ jobId }, 'Playlist video job halted due to cancellation');
+    const currentState = getJob(jobId)?.state;
+    if (signal.aborted || currentState === 'cancelled' || currentState === 'failed') {
+      logger.info({ jobId }, 'Job execution stopped due to cancellation or timeout');
       return;
     }
     logger.error({ jobId, err: err.message }, 'Playlist video job failed');

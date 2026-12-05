@@ -1,5 +1,6 @@
 CREATE TABLE IF NOT EXISTS jobs (
   id TEXT PRIMARY KEY,
+  owner_id TEXT,
   url TEXT NOT NULL,
   type TEXT NOT NULL CHECK(type IN ('audio', 'video')),
   scope TEXT NOT NULL CHECK(scope IN ('single', 'playlist')),

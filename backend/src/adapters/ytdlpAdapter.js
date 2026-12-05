@@ -4,6 +4,8 @@ import { spawn } from 'node:child_process';
 import { getEnv } from '../config/env.js';
 import { logger } from '../middleware/logger.js';
 
+const warnedMissingCookiesPaths = new Set();
+
 export function buildYtdlpAuthArgs({ cookiesPath, jsRuntime } = {}) {
   const args = [];
 
@@ -11,8 +13,16 @@ export function buildYtdlpAuthArgs({ cookiesPath, jsRuntime } = {}) {
     args.push('--js-runtimes', jsRuntime);
   }
 
-  if (typeof cookiesPath === 'string' && cookiesPath.trim() !== '' && fs.existsSync(cookiesPath)) {
-    args.push('--cookies', cookiesPath);
+  if (typeof cookiesPath === 'string' && cookiesPath.trim() !== '') {
+    if (fs.existsSync(cookiesPath)) {
+      args.push('--cookies', cookiesPath);
+    } else if (!warnedMissingCookiesPaths.has(cookiesPath)) {
+      warnedMissingCookiesPaths.add(cookiesPath);
+      logger.warn(
+        { cookiesPath },
+        'Configured yt-dlp cookies file not found; running yt-dlp without cookies'
+      );
+    }
   }
 
   return args;

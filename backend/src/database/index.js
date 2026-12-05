@@ -28,6 +28,12 @@ export function initDatabase(customPath = null) {
   const schema = fs.readFileSync(schemaPath, 'utf8');
   db.exec(schema);
 
+  const columns = db.prepare('PRAGMA table_info(jobs)').all();
+  if (!columns.some((col) => col.name === 'owner_id')) {
+    db.exec('ALTER TABLE jobs ADD COLUMN owner_id TEXT');
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS idx_jobs_owner ON jobs(owner_id, created_at)');
+
   return db;
 }
 

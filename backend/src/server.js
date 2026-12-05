@@ -2,9 +2,14 @@ import { createApp } from './app.js';
 import { getEnv } from './config/env.js';
 import { initDatabase, closeDatabase } from './database/index.js';
 import { recoverInterruptedJobs } from './services/jobManager.js';
+import { buildYtdlpAuthArgs } from './adapters/ytdlpAdapter.js';
 import { logger } from './middleware/logger.js';
 
 const env = getEnv();
+buildYtdlpAuthArgs({
+  cookiesPath: env.YT_DLP_COOKIES_PATH,
+  jsRuntime: env.YT_DLP_JS_RUNTIME,
+});
 
 // Initialize SQLite database and recover interrupted jobs
 try {

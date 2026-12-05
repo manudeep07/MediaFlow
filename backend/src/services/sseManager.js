@@ -1,83 +1,81 @@
 /**
  * Server-Sent Events manager.
  *
- * Maintains a registry of connected SSE client response streams, keyed by jobId.
- * Provides broadcastJobEvent() to push typed events to all clients watching a job,
- * and a wildcard channel ('*') for clients listening to all jobs.
+ * Maintains a registry of connected SSE client response streams, keyed by channel
+ * (either a jobId or an owner channel `owner:<ownerId>`), and tracks open SSE
+ * connection counts per owner.
  */
 import { logger } from '../middleware/logger.js';
 
-// Map<jobId, Set<res>> — one job may have multiple browser tabs watching it
+// Map<channel, Set<res>>
 const clients = new Map();
+// Map<ownerId, Set<res>>
+const ownerConnections = new Map();
+// WeakMap<res, ownerId>
+const responseOwners = new WeakMap();
 
-/**
- * Register a new SSE client response stream for the given job (or '*' for all).
- *
- * @param {string} jobId
- * @param {import('express').Response} res
- */
-export function addSseClient(jobId, res) {
-  if (!clients.has(jobId)) {
-    clients.set(jobId, new Set());
+export function addSseClient(channel, res, ownerId = null) {
+  if (!clients.has(channel)) {
+    clients.set(channel, new Set());
   }
-  clients.get(jobId).add(res);
-  logger.debug({ jobId, total: clients.get(jobId).size }, 'SSE client connected');
+  clients.get(channel).add(res);
+
+  if (ownerId) {
+    if (!ownerConnections.has(ownerId)) {
+      ownerConnections.set(ownerId, new Set());
+    }
+    ownerConnections.get(ownerId).add(res);
+    responseOwners.set(res, ownerId);
+  }
+
+  logger.debug({ channel, total: clients.get(channel).size }, 'SSE client connected');
 }
 
-/**
- * Remove a client from the registry (called on close/error).
- *
- * @param {string} jobId
- * @param {import('express').Response} res
- */
-export function removeSseClient(jobId, res) {
-  const set = clients.get(jobId);
+export function removeSseClient(channel, res, ownerId = null) {
+  const set = clients.get(channel);
   if (set) {
     set.delete(res);
-    if (set.size === 0) clients.delete(jobId);
-    logger.debug({ jobId }, 'SSE client disconnected');
+    if (set.size === 0) clients.delete(channel);
+    logger.debug({ channel }, 'SSE client disconnected');
+  }
+
+  const resolvedOwner = ownerId || responseOwners.get(res);
+  if (resolvedOwner) {
+    const ownerSet = ownerConnections.get(resolvedOwner);
+    if (ownerSet) {
+      ownerSet.delete(res);
+      if (ownerSet.size === 0) ownerConnections.delete(resolvedOwner);
+    }
   }
 }
 
-/**
- * Send a typed SSE event to all clients watching a specific job,
- * and also to all clients on the wildcard channel ('*').
- *
- * @param {string} jobId
- * @param {string} eventType - e.g. 'job:progress', 'job:completed', 'job:failed'
- * @param {object} payload
- */
-export function broadcastJobEvent(jobId, eventType, payload) {
+export function getOwnerSseCount(ownerId) {
+  if (!ownerId) return 0;
+  return ownerConnections.get(ownerId)?.size || 0;
+}
+
+function sendToChannel(channel, message) {
+  const subscribers = clients.get(channel);
+  if (!subscribers) return;
+
+  for (const res of subscribers) {
+    try {
+      res.write(message);
+    } catch (err) {
+      removeSseClient(channel, res);
+    }
+  }
+}
+
+export function broadcastJobEvent(jobId, eventType, payload, ownerId = null) {
   const message = `event: ${eventType}\ndata: ${JSON.stringify({ jobId, ...payload })}\n\n`;
 
-  // Broadcast to clients watching this specific job
-  const specific = clients.get(jobId);
-  if (specific) {
-    for (const res of specific) {
-      try {
-        res.write(message);
-      } catch (err) {
-        removeSseClient(jobId, res);
-      }
-    }
-  }
-
-  // Also broadcast to wildcard listeners (e.g. job list panel)
-  const wildcard = clients.get('*');
-  if (wildcard) {
-    for (const res of wildcard) {
-      try {
-        res.write(message);
-      } catch (err) {
-        removeSseClient('*', res);
-      }
-    }
+  sendToChannel(jobId, message);
+  if (ownerId) {
+    sendToChannel(`owner:${ownerId}`, message);
   }
 }
 
-/**
- * Returns the number of currently connected SSE clients.
- */
 export function getSseClientCount() {
   let total = 0;
   for (const set of clients.values()) {

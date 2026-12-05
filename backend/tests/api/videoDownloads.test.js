@@ -24,7 +24,8 @@ describe('Video Downloads API', () => {
   });
 
   it('creates a single video download job with requested resolution', async () => {
-    const res = await request(app)
+    const agent = request.agent(app);
+    const res = await agent
       .post('/api/downloads')
       .send({
         url: 'https://archive.org/details/test_video',
@@ -44,7 +45,7 @@ describe('Video Downloads API', () => {
     expect(res.body.data.title).toBe('Open Source Video Sample');
 
     const jobId = res.body.data.id;
-    const getRes = await request(app).get(`/api/downloads/${jobId}`);
+    const getRes = await agent.get(`/api/downloads/${jobId}`);
     expect(getRes.status).toBe(200);
     expect(getRes.body.data.id).toBe(jobId);
     expect(getRes.body.data.type).toBe('video');

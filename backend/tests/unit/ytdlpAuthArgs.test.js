@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,6 +7,7 @@ import {
   buildVideoDownloadArgs,
 } from '../../src/adapters/ytdlpAdapter.js';
 import { getEnv } from '../../src/config/env.js';
+import { logger } from '../../src/middleware/logger.js';
 
 describe('buildYtdlpAuthArgs & env defaults', () => {
   const tempFiles = [];
@@ -84,5 +85,24 @@ describe('buildYtdlpAuthArgs & env defaults', () => {
     expect(cookiesIdx).toBeGreaterThan(ignoreIdx);
     expect(args[cookiesIdx + 1]).toBe(cookiesFile);
     expect(args.slice(-2)).toEqual(['--', url]);
+  });
+
+  it('logs a missing-cookies warning only once per distinct path', () => {
+    const warnSpy = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    const missingA = path.join(os.tmpdir(), `missing-once-a-${Date.now()}.txt`);
+    const missingB = path.join(os.tmpdir(), `missing-once-b-${Date.now()}.txt`);
+
+    try {
+      buildYtdlpAuthArgs({ cookiesPath: missingA });
+      buildYtdlpAuthArgs({ cookiesPath: missingA });
+      buildYtdlpAuthArgs({ cookiesPath: missingA });
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+
+      buildYtdlpAuthArgs({ cookiesPath: missingB });
+      buildYtdlpAuthArgs({ cookiesPath: missingB });
+      expect(warnSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 });

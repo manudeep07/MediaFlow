@@ -10,6 +10,8 @@ import fs from 'node:fs';
 describe('Job Cancellation, Retries, and Recovery (/api/downloads/:id/cancel & retry)', () => {
   let app;
   let tempDbPath;
+  const ownerId = 'a'.repeat(32);
+  const ownerCookie = `mf_sid=${ownerId}`;
 
   beforeAll(() => {
     tempDbPath = path.join(os.tmpdir(), `test-cancel-retry-${Date.now()}.db`);
@@ -37,9 +39,12 @@ describe('Job Cancellation, Retries, and Recovery (/api/downloads/:id/cancel & r
       format: 'mp3',
       quality: '320',
       title: 'Job To Cancel',
+      ownerId,
     });
 
-    const res = await request(app).post(`/api/downloads/${job.id}/cancel`);
+    const res = await request(app)
+      .post(`/api/downloads/${job.id}/cancel`)
+      .set('Cookie', ownerCookie);
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);
     expect(res.body.data.state).toBe('cancelled');
@@ -51,10 +56,13 @@ describe('Job Cancellation, Retries, and Recovery (/api/downloads/:id/cancel & r
       url: 'https://archive.org/details/test_completed',
       type: 'audio',
       title: 'Completed Job',
+      ownerId,
     });
     updateJob(job.id, { state: 'completed' });
 
-    const res = await request(app).post(`/api/downloads/${job.id}/cancel`);
+    const res = await request(app)
+      .post(`/api/downloads/${job.id}/cancel`)
+      .set('Cookie', ownerCookie);
     expect(res.status).toBe(400);
     expect(res.body.success).toBe(false);
     expect(res.body.error.message).toContain('completed');
@@ -71,10 +79,13 @@ describe('Job Cancellation, Retries, and Recovery (/api/downloads/:id/cancel & r
       url: 'https://archive.org/details/test_active',
       type: 'audio',
       title: 'Active Job',
+      ownerId,
     });
     updateJob(job.id, { state: 'downloading' });
 
-    const res = await request(app).post(`/api/downloads/${job.id}/retry`);
+    const res = await request(app)
+      .post(`/api/downloads/${job.id}/retry`)
+      .set('Cookie', ownerCookie);
     expect(res.status).toBe(400);
     expect(res.body.success).toBe(false);
     expect(res.body.error.message).toContain('downloading');
@@ -85,6 +96,7 @@ describe('Job Cancellation, Retries, and Recovery (/api/downloads/:id/cancel & r
       url: 'https://archive.org/details/test_failed_retry',
       type: 'audio',
       title: 'Failed Job',
+      ownerId,
     });
     updateJob(job.id, {
       state: 'failed',
@@ -92,7 +104,9 @@ describe('Job Cancellation, Retries, and Recovery (/api/downloads/:id/cancel & r
       progress_percent: 45,
     });
 
-    const res = await request(app).post(`/api/downloads/${job.id}/retry`);
+    const res = await request(app)
+      .post(`/api/downloads/${job.id}/retry`)
+      .set('Cookie', ownerCookie);
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);
     expect(res.body.data.state).toBe('queued');

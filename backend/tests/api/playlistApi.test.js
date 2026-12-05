@@ -12,6 +12,8 @@ import { createJob, updateJob, createPlaylistItem, updatePlaylistItem } from '..
 
 let app;
 let dbPath;
+const ownerId = 'b'.repeat(32);
+const ownerCookie = `mf_sid=${ownerId}`;
 
 beforeAll(() => {
   dbPath = path.join(os.tmpdir(), `mf_plt_api_${Date.now()}.db`);
@@ -97,9 +99,12 @@ describe('GET /api/downloads/:id/items', () => {
       scope: 'single',
       format: 'mp3',
       quality: '192',
+      ownerId,
     });
 
-    const res = await request(app).get(`/api/downloads/${job.id}/items`);
+    const res = await request(app)
+      .get(`/api/downloads/${job.id}/items`)
+      .set('Cookie', ownerCookie);
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe('NOT_A_PLAYLIST_JOB');
   });
@@ -111,9 +116,12 @@ describe('GET /api/downloads/:id/items', () => {
       scope: 'playlist',
       format: 'mp3',
       quality: '192',
+      ownerId,
     });
 
-    const res = await request(app).get(`/api/downloads/${job.id}/items`);
+    const res = await request(app)
+      .get(`/api/downloads/${job.id}/items`)
+      .set('Cookie', ownerCookie);
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);
     expect(Array.isArray(res.body.data)).toBe(true);
@@ -128,12 +136,15 @@ describe('GET /api/downloads/:id/items', () => {
       format: 'mp3',
       quality: '192',
       itemCount: 2,
+      ownerId,
     });
 
     createPlaylistItem({ jobId: job.id, itemIndex: 1, title: 'Track 1', url: 'https://archive.org/watch?v=1' });
     createPlaylistItem({ jobId: job.id, itemIndex: 2, title: 'Track 2', url: 'https://archive.org/watch?v=2' });
 
-    const res = await request(app).get(`/api/downloads/${job.id}/items`);
+    const res = await request(app)
+      .get(`/api/downloads/${job.id}/items`)
+      .set('Cookie', ownerCookie);
     expect(res.status).toBe(200);
     expect(res.body.data).toHaveLength(2);
     expect(res.body.data[0].title).toBe('Track 1');
@@ -157,9 +168,12 @@ describe('GET /api/downloads/:id/archive', () => {
       scope: 'single',
       format: 'mp3',
       quality: '192',
+      ownerId,
     });
 
-    const res = await request(app).get(`/api/downloads/${job.id}/archive`);
+    const res = await request(app)
+      .get(`/api/downloads/${job.id}/archive`)
+      .set('Cookie', ownerCookie);
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe('NOT_A_PLAYLIST_JOB');
   });
@@ -171,10 +185,13 @@ describe('GET /api/downloads/:id/archive', () => {
       scope: 'playlist',
       format: 'mp3',
       quality: '192',
+      ownerId,
     });
     updateJob(job.id, { state: 'downloading' });
 
-    const res = await request(app).get(`/api/downloads/${job.id}/archive`);
+    const res = await request(app)
+      .get(`/api/downloads/${job.id}/archive`)
+      .set('Cookie', ownerCookie);
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe('JOB_NOT_READY');
   });
@@ -186,10 +203,13 @@ describe('GET /api/downloads/:id/archive', () => {
       scope: 'playlist',
       format: 'mp3',
       quality: '192',
+      ownerId,
     });
     updateJob(job.id, { state: 'completed_with_errors', completed_item_count: 0 });
 
-    const res = await request(app).get(`/api/downloads/${job.id}/archive`);
+    const res = await request(app)
+      .get(`/api/downloads/${job.id}/archive`)
+      .set('Cookie', ownerCookie);
     expect(res.status).toBe(404);
     expect(res.body.error.code).toBe('NO_FILES_TO_ZIP');
   });

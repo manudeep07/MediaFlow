@@ -4,6 +4,7 @@ import cors from 'cors';
 import rateLimit from 'express-rate-limit';
 import { getEnv } from './config/env.js';
 import { httpLogger } from './middleware/logger.js';
+import { sessionMiddleware } from './middleware/session.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { healthRouter } from './routes/health.js';
 import { mediaRouter } from './routes/media.js';
@@ -14,6 +15,10 @@ import { eventsRouter } from './routes/events.js';
 export function createApp() {
   const env = getEnv();
   const app = express();
+
+  if (env.TRUST_PROXY > 0) {
+    app.set('trust proxy', env.TRUST_PROXY);
+  }
 
   // Security Headers
   app.use(
@@ -31,7 +36,20 @@ export function createApp() {
     })
   );
 
-  // Rate Limiting (100 requests per minute from local clients)
+  // HTTP Request Logging
+  app.use(httpLogger);
+
+  // Request body parsing
+  app.use(express.json({ limit: '1mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '1mb' }));
+
+  // Anonymous per-browser session cookie
+  app.use('/api', sessionMiddleware);
+
+  // SSE routes are exempt from rate limiting (long-lived connections)
+  app.use('/api', eventsRouter);
+
+  // Rate Limiting
   const limiter = rateLimit({
     windowMs: 60 * 1000,
     max: 200,
@@ -47,19 +65,10 @@ export function createApp() {
   });
   app.use('/api', limiter);
 
-  // HTTP Request Logging
-  app.use(httpLogger);
-
-  // Request body parsing
-  app.use(express.json({ limit: '1mb' }));
-  app.use(express.urlencoded({ extended: true, limit: '1mb' }));
-
   // Routes
   app.use('/api', healthRouter);
   app.use('/api', mediaRouter);
   app.use('/api', downloadsRouter);
-  // SSE routes are exempt from rate limiting (long-lived connections)
-  app.use('/api', eventsRouter);
 
 
   // 404 handler
