@@ -134,7 +134,6 @@ describe('Session, Isolation, Public Serialization, SSE, and DB Migration', () =
         scope: 'single',
         format: 'mp3',
         quality: '320',
-        authorized: true,
         title: 'Agent A Track',
       });
 

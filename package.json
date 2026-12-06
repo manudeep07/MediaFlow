@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "type": "module",
   "private": true,
-  "description": "MediaFlow — Local-first media downloading and conversion application",
+  "description": "MediaFlow — Save audio and video from a link",
   "scripts": {
     "dev": "node dev.js",
     "dev:backend": "npm --prefix backend run dev",

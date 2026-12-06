@@ -1,5 +1,6 @@
 import { useState, useCallback } from 'react';
 import { inspectMedia } from '../services/api';
+import { getFriendlyErrorMessage } from '../utils/errorMessages';
 
 export function useMediaInspection() {
   const [url, setUrl] = useState('');
@@ -12,12 +13,11 @@ export function useMediaInspection() {
   const [scope, setScope] = useState('single'); // 'single' | 'playlist'
   const [format, setFormat] = useState('mp3');
   const [quality, setQuality] = useState('best');
-  const [authorized, setAuthorized] = useState(false);
 
   const handleInspect = useCallback(async (targetUrl = url) => {
     const cleanUrl = targetUrl.trim();
     if (!cleanUrl) {
-      setError('Please provide a valid media URL');
+      setError('Please enter a valid link.');
       return;
     }
 
@@ -34,9 +34,8 @@ export function useMediaInspection() {
       setMode('audio');
       setFormat('mp3');
       setQuality('best');
-      setAuthorized(false);
     } catch (err) {
-      setError(err.message || 'Media inspection failed');
+      setError(getFriendlyErrorMessage(err));
       setMediaData(null);
     } finally {
       setLoading(false);
@@ -48,7 +47,6 @@ export function useMediaInspection() {
     setMediaData(null);
     setError(null);
     setLoading(false);
-    setAuthorized(false);
   }, []);
 
   return {
@@ -56,6 +54,7 @@ export function useMediaInspection() {
     setUrl,
     loading,
     error,
+    setError,
     mediaData,
     mode,
     setMode,
@@ -65,8 +64,6 @@ export function useMediaInspection() {
     setFormat,
     quality,
     setQuality,
-    authorized,
-    setAuthorized,
     inspect: handleInspect,
     reset,
   };

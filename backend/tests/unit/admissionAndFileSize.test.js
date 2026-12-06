@@ -52,7 +52,6 @@ describe('Admission Limits & Max File Size', () => {
       scope: 'single',
       format: 'mp3',
       quality: '320',
-      authorized: true,
     });
 
     expect(res.status).toBe(503);

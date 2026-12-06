@@ -1,23 +1,18 @@
-# MediaFlow — Local Media Downloader & Transcoder
+# MediaFlow
 
-**MediaFlow** is a secure, local-first, full-stack media downloading and format conversion application. It supports audio transcoding, high-definition video merging, playlist batch processing with on-the-fly ZIP generation, real-time progress streaming via Server-Sent Events (SSE), cancellation, and retry capabilities.
+**MediaFlow** is a full-stack media downloading and format conversion application. It supports audio conversion, video merging, playlist batch processing with ZIP archive streaming, real-time progress updates via Server-Sent Events (SSE), job cancellation, and retry capabilities.
 
 ---
 
 ## Features
 
-- **Single Audio Extraction & Transcoding**: Extract audio from supported media sources and transcode into **MP3** (up to 320kbps), **M4A/AAC**, or **WebM/Opus** using FFmpeg.
-- **Single Video Download & Merging**: Stream high-definition video + audio tracks, multiplex them into **MP4** containers, and optimize them with faststart flags for progressive web playback.
-- **Playlist Audio & Video Processing**: Batch process entire playlists sequentially with per-item progress tracking and resilience against individual item failures (`completed_with_errors`).
-- **Instant ZIP Archive Export**: Package completed playlist media into compressed ZIP archives on-the-fly (`archiver` stream) directly from the browser.
-- **Real-Time SSE Progress Updates**: Full duplex event-driven status tracking (`job:progress`, `job:completed`, `job:failed`, `job:cancelled`) without heavy client polling.
-- **Job Cancellation & Retry**: Immediate child process termination via `AbortController` signals when cancelled, and full reset & re-dispatch for failed or cancelled jobs.
-- **Crash & Restart Recovery**: Automatic database scan on server boot to gracefully mark interrupted active jobs as failed, avoiding indefinite orphan states.
-- **Security Hardening**:
-  - SSRF guard validating media hosts against an allowlist (`archive.org`, `commons.wikimedia.org`, `youtube.com`, etc.) and resolving DNS to block private IP spaces (`127.0.0.0/8`, `10.0.0.0/8`, `192.168.0.0/16`, `169.254.0.0/16`).
-  - Strict filename sanitization (`sanitizeFilename`) stripping directory traversal sequences (`..`), null bytes, control characters, and special shell punctuation.
-  - Subprocess argument encapsulation via `node:child_process` `spawn` with array arguments to prevent shell command injection.
-  - Rate limiting via `express-rate-limit` and security HTTP headers via `helmet`.
+- **Single Audio Extraction & Conversion**: Extract audio from supported media sources into **MP3** (up to 320kbps), **M4A**, or **WebM** using FFmpeg.
+- **Single Video Download & Merging**: Stream video and audio tracks and multiplex them into **MP4** containers.
+- **Playlist Audio & Video Processing**: Batch process playlists sequentially with per-item progress tracking and partial-failure tolerance (`completed_with_errors`).
+- **ZIP Archive Export**: Stream completed playlist items as ZIP archives directly from the browser.
+- **Real-Time SSE Progress Updates**: Event-driven status tracking (`job:progress`, `job:completed`, `job:failed`, `job:cancelled`).
+- **Job Cancellation & Retry**: Cancel active or queued jobs and retry failed or cancelled jobs.
+- **Restart Recovery**: Automatic database scan on server boot to mark interrupted active jobs as failed.
 
 ---
 
@@ -73,7 +68,7 @@ cd ..
 
 ## Configuration (`.env`)
 
-Create a `.env` file in the `backend/` directory or root based on `.env.example`:
+Create a `.env` file in the project root or `backend/` based on `.env.example`:
 
 ```env
 PORT=3000
@@ -93,7 +88,7 @@ FFPROBE_PATH=ffprobe
 
 ## Running the Application
 
-### Option A: Run Both Together (Recommended)
+### Option A: Run Both Together
 
 From the project root:
 
@@ -123,25 +118,12 @@ npm run dev
 
 ## Automated Test Suites
 
-Run the backend test suite covering API endpoints, SSRF protection, sanitization, playlist processing, video format parsing, health checks, cancellation, and recovery:
+Run the backend test suite:
 
 ```bash
 cd backend
 npm test
 ```
-
-### Test Coverage Summary:
-- **`tests/api/cancelAndRetry.test.js`**: Job cancellation, retry transitions, and startup crash recovery.
-- **`tests/api/playlistApi.test.js`**: Playlist iteration, partial failure tolerance, item listings, and ZIP streaming.
-- **`tests/api/downloads.test.js`**: Single audio job validation, authorization declarations, concurrency limits.
-- **`tests/api/videoDownloads.test.js`**: MP4 format specification, quality matching, and multiplexing.
-- **`tests/api/inspect.test.js`**: Media metadata and format enumeration.
-- **`tests/api/health.test.js`**: Diagnostic system health reporting, binary checks, and database validation.
-- **`tests/unit/ssrf.test.js`**: DNS lookup validation and private IP blocking.
-- **`tests/unit/sanitize.test.js`**: Path traversal and malicious character stripping.
-- **`tests/unit/playlistJobs.test.js`**: Playlist worker error handling and item state transitions.
-- **`tests/unit/parseFormats.test.js`**: yt-dlp format tree extraction and resolution deduplication.
-- **`tests/unit/videoFormats.test.js`**: yt-dlp format selector generation.
 
 ---
 

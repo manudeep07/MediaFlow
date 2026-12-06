@@ -26,9 +26,6 @@ const createDownloadSchema = z.object({
   scope: z.enum(['single', 'playlist']).default('single'),
   format: z.string().default('mp3'),
   quality: z.string().default('best'),
-  authorized: z.boolean().refine((val) => val === true, {
-    message: 'You must declare authorization to download this media',
-  }),
   title: z.string().optional(),
   thumbnail: z.string().nullable().optional(),
   duration: z.number().nullable().optional(),

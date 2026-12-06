@@ -38,7 +38,6 @@ describe('POST /api/downloads — playlist scope', () => {
         scope: 'playlist',
         format: 'mp3',
         quality: '192',
-        authorized: true,
         title: 'Test Playlist',
       });
 
@@ -58,28 +57,12 @@ describe('POST /api/downloads — playlist scope', () => {
         type: 'video',
         scope: 'playlist',
         quality: '720',
-        authorized: true,
         title: 'Video Playlist',
       });
 
     expect(res.status).toBe(201);
     expect(res.body.data.type).toBe('video');
     expect(res.body.data.scope).toBe('playlist');
-  });
-
-  it('rejects playlist job without authorized=true', async () => {
-    const res = await request(app)
-      .post('/api/downloads')
-      .set('Content-Type', 'application/json')
-      .send({
-        url: 'https://archive.org/details/test-playlist',
-        type: 'audio',
-        scope: 'playlist',
-        authorized: false,
-      });
-
-    expect(res.status).toBe(400);
-    expect(res.body.success).toBe(false);
   });
 });
 

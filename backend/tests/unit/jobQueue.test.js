@@ -168,7 +168,6 @@ describe('Job Queue, Concurrency Caps, Cancellation, and Timeouts', () => {
       scope: 'single',
       format: 'mp3',
       quality: '320',
-      authorized: true,
     });
 
     // Agent A creates 2 jobs: job1 runs, job2 is queued (queued = 1)

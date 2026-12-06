@@ -1,62 +1,72 @@
-import React from 'react';
-import { JobCard } from './JobCard';
-import { ListFilter, RefreshCw, Inbox } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { JobCard, JOB_STATE_META } from './JobCard';
+import { Download, RefreshCw } from 'lucide-react';
 
-export function ActiveJobs({ jobs = [], onRemoveJob, onCancelJob, onRetryJob, onRefresh, loading }) {
-  if (jobs.length === 0) {
-    return (
-      <div className="bg-zinc-900/40 border border-zinc-800 rounded-2xl p-8 text-center text-zinc-500 flex flex-col items-center justify-center gap-2">
-        <Inbox className="w-8 h-8 text-zinc-600" />
-        <p className="text-sm font-medium text-zinc-400">No active or past download jobs</p>
-        <p className="text-xs text-zinc-600">Inspect a media URL above and queue an audio or video download.</p>
-      </div>
-    );
-  }
+export function ActiveJobs({
+  jobs = [],
+  onRemoveJob,
+  onCancelJob,
+  onRetryJob,
+  onRefresh,
+  loading,
+}) {
+  const prevStatesRef = useRef(new Map());
+  const [announcement, setAnnouncement] = useState('');
 
-  const activeJobs = jobs.filter((j) =>
-    ['queued', 'inspecting', 'downloading', 'processing', 'zipping'].includes(j.state)
-  );
-  const pastJobs = jobs.filter(
-    (j) => !['queued', 'inspecting', 'downloading', 'processing', 'zipping'].includes(j.state)
-  );
+  useEffect(() => {
+    const prev = prevStatesRef.current;
+    for (const job of jobs) {
+      const oldState = prev.get(job.id);
+      if (oldState && oldState !== job.state) {
+        const label = JOB_STATE_META[job.state]?.label || job.state;
+        const title = job.title || job.output_filename || 'Download';
+        setAnnouncement(`${title}: ${label}`);
+      }
+      prev.set(job.id, job.state);
+    }
+  }, [jobs]);
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <ListFilter className="w-4 h-4 text-cyan-400" />
-          <h3 className="text-sm font-semibold text-white uppercase tracking-wider">
-            Download Tasks & History ({jobs.length})
-          </h3>
-          {activeJobs.length > 0 && (
-            <span className="px-2 py-0.5 rounded-full bg-cyan-950 text-cyan-300 border border-cyan-800 text-[11px] font-mono font-medium">
-              {activeJobs.length} active
-            </span>
-          )}
-        </div>
+    <section className="space-y-4">
+      <div className="sr-only" aria-live="polite">
+        {announcement}
+      </div>
 
+      <div className="flex items-center gap-3">
+        <h3 className="text-xs font-semibold uppercase tracking-[0.14em] text-text-muted">
+          Your downloads
+        </h3>
+        <div className="flex-1 h-px bg-border" />
+        <span className="text-xs text-text-faint tabular-nums">{jobs.length}</span>
         <button
           type="button"
           onClick={onRefresh}
           disabled={loading}
-          className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 transition cursor-pointer"
-          title="Refresh jobs"
+          aria-label="Refresh downloads"
+          className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-[6px] text-text-muted hover:text-text hover:bg-surface transition-colors duration-150 cursor-pointer"
         >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+          <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
         </button>
       </div>
 
-      <div className="space-y-3">
-        {jobs.map((job) => (
-          <JobCard
-            key={job.id}
-            job={job}
-            onRemove={onRemoveJob}
-            onCancel={onCancelJob}
-            onRetry={onRetryJob}
-          />
-        ))}
-      </div>
-    </div>
+      {jobs.length === 0 ? (
+        <div className="border-t border-b border-border py-12 text-center flex flex-col items-center justify-center gap-2.5 text-text-muted">
+          <Download className="w-6 h-6 text-text-faint" />
+          <p className="text-sm">Your downloads will appear here.</p>
+        </div>
+      ) : (
+        <div className="border-t border-b border-border divide-y divide-border">
+          {jobs.map((job) => (
+            <JobCard
+              key={job.id}
+              job={job}
+              onRemove={onRemoveJob}
+              onCancel={onCancelJob}
+              onRetry={onRetryJob}
+            />
+          ))}
+        </div>
+      )}
+    </section>
   );
 }

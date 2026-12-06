@@ -2,19 +2,19 @@ import React, { useState, useEffect } from 'react';
 import { Navbar } from './components/layout/Navbar';
 import { StatusBanner } from './components/layout/StatusBanner';
 import { UrlInput } from './components/inspect/UrlInput';
-import { MediaPreview } from './components/inspect/MediaPreview';
+import { MediaPreview, MediaPreviewSkeleton } from './components/inspect/MediaPreview';
 import { DownloadOptions } from './components/inspect/DownloadOptions';
 import { ActiveJobs } from './components/downloads/ActiveJobs';
 import { useMediaInspection } from './hooks/useMediaInspection';
 import { useDownloadJobs } from './hooks/useDownloadJobs';
 import { getHealth } from './services/api';
-import { AlertCircle, SlidersHorizontal, CheckCircle2 } from 'lucide-react';
+import { getFriendlyErrorMessage } from './utils/errorMessages';
+import { AlertCircle, CheckCircle2, X } from 'lucide-react';
 
 export default function App() {
   const [health, setHealth] = useState(null);
   const [healthLoading, setHealthLoading] = useState(true);
   const [healthError, setHealthError] = useState(null);
-  const [showDiagnostics, setShowDiagnostics] = useState(false);
   const [actionNotice, setActionNotice] = useState(null);
 
   const {
@@ -22,6 +22,7 @@ export default function App() {
     setUrl,
     loading: inspecting,
     error: inspectError,
+    setError: setInspectError,
     mediaData,
     mode,
     setMode,
@@ -31,16 +32,12 @@ export default function App() {
     setFormat,
     quality,
     setQuality,
-    authorized,
-    setAuthorized,
     inspect,
-    reset,
   } = useMediaInspection();
 
   const {
     jobs,
     loading: jobLoading,
-    error: jobError,
     refreshJobs,
     createJob,
     removeJob,
@@ -48,34 +45,35 @@ export default function App() {
     retryJob,
   } = useDownloadJobs();
 
-  const fetchHealth = async () => {
+  useEffect(() => {
+    let cancelled = false;
     setHealthLoading(true);
     setHealthError(null);
-    try {
-      const data = await getHealth();
-      setHealth(data);
-    } catch (err) {
-      setHealthError(err.message || 'Failed to connect to backend');
-    } finally {
-      setHealthLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchHealth();
+    getHealth()
+      .then((data) => {
+        if (!cancelled) setHealth(data);
+      })
+      .catch((err) => {
+        if (!cancelled) setHealthError(err.message || 'Unavailable');
+      })
+      .finally(() => {
+        if (!cancelled) setHealthLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const handleStartDownload = async () => {
-    if (!mediaData || !authorized) return;
+    if (!mediaData) return;
 
     try {
       const created = await createJob({
         url: mediaData.webpageUrl || url,
         type: mode,
-        scope: scope,
-        format: format,
-        quality: quality,
-        authorized: true,
+        scope,
+        format,
+        quality,
         title: mediaData.title,
         thumbnail: mediaData.thumbnail,
         duration: mediaData.duration,
@@ -83,104 +81,107 @@ export default function App() {
 
       setActionNotice({
         type: 'success',
-        message: `Download job "${created.title || created.id}" queued successfully. Monitoring progress below.`,
+        message: `Added "${created.title || 'download'}" to your downloads.`,
       });
-
-      // Clear notice after 6 seconds
-      setTimeout(() => setActionNotice(null), 6000);
     } catch (err) {
       setActionNotice({
         type: 'error',
-        message: err.message || 'Failed to start download job',
+        message: getFriendlyErrorMessage(err),
       });
     }
   };
 
-  const allowedDomains = health?.configuration?.allowedDomains || [
-    'archive.org',
-    'commons.wikimedia.org',
-  ];
+  useEffect(() => {
+    if (!actionNotice || actionNotice.type !== 'success') return undefined;
+    const t = setTimeout(() => setActionNotice(null), 5000);
+    return () => clearTimeout(t);
+  }, [actionNotice]);
+
+  const allowedDomains = health?.configuration?.allowedDomains || [];
+  const hasServiceNotice =
+    !healthLoading && (Boolean(healthError) || (health && health.status !== 'healthy'));
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col font-sans">
-      <Navbar health={health} loading={healthLoading} />
+    <div className="min-h-screen bg-bg text-text flex flex-col">
+      <Navbar showNoticeDot={hasServiceNotice} />
 
-      <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
-        {/* Header & Status Toggle */}
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-4 border-b border-zinc-800/80">
-          <div>
-            <h1 className="text-xl font-bold tracking-tight text-white flex items-center gap-2">
-              MediaFlow &mdash; Media Downloader & Converter
+      <main className="flex-1 max-w-[920px] w-full mx-auto px-5 sm:px-8 py-12 space-y-12">
+        <StatusBanner health={health} error={healthError} loading={healthLoading} />
+
+        {/* Hero & URL Input */}
+        <section className="space-y-8 text-center">
+          <div className="space-y-3">
+            <h1 className="font-serif font-medium tracking-[-0.02em] text-[1.75rem] sm:text-[clamp(2rem,4vw,2.75rem)] leading-[1.15] text-text">
+              Save audio and video from a link.
             </h1>
-            <p className="text-xs text-zinc-400 mt-1">
-              Local-first, authorized audio and video extraction engine with stream inspection.
+            <p className="text-base text-text-muted">
+              Paste a link, choose a format, then download.
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setShowDiagnostics(!showDiagnostics)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 text-xs font-medium transition cursor-pointer"
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5 text-cyan-400" />
-            <span>{showDiagnostics ? 'Hide Diagnostics' : 'System Diagnostics'}</span>
-          </button>
-        </div>
+          <UrlInput
+            url={url}
+            setUrl={setUrl}
+            onInspect={inspect}
+            loading={inspecting}
+            allowedDomains={allowedDomains}
+          />
+        </section>
 
-        {/* Collapsible System Health & Diagnostics */}
-        {showDiagnostics && (
-          <div className="animate-in fade-in duration-200">
-            <StatusBanner health={health} error={healthError} />
-          </div>
-        )}
-
-        {/* URL Inspection Input */}
-        <UrlInput
-          url={url}
-          setUrl={setUrl}
-          onInspect={inspect}
-          loading={inspecting}
-          allowedDomains={allowedDomains}
-        />
-
-        {/* Inspection Error Alert */}
+        {/* Inspection Error */}
         {inspectError && (
-          <div className="p-4 rounded-xl bg-rose-950/30 border border-rose-800/60 flex items-start gap-3">
-            <AlertCircle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
-            <div>
-              <h3 className="text-sm font-semibold text-rose-200">Media Inspection Failed</h3>
-              <p className="text-xs text-rose-300/90 mt-1 leading-relaxed">{inspectError}</p>
-              <p className="text-[11px] text-zinc-400 mt-2">
-                Tip: Ensure the URL starts with <code>https://</code> and belongs to an authorized domain ({allowedDomains.join(', ')}).
-              </p>
+          <div
+            role="alert"
+            className="border-l-2 border-danger bg-surface px-4 py-3 flex items-center justify-between gap-3 text-sm text-text"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <AlertCircle className="w-4 h-4 text-danger shrink-0" />
+              <span>{inspectError}</span>
             </div>
+            <button
+              type="button"
+              onClick={() => setInspectError(null)}
+              aria-label="Dismiss error"
+              className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-[4px] text-text-muted hover:text-text transition-colors duration-150 cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
         )}
 
-        {/* Action Notice Banner */}
+        {/* Action Notice */}
         {actionNotice && (
-          <div className={`p-4 rounded-xl border flex items-start gap-3 animate-in fade-in ${
-            actionNotice.type === 'error'
-              ? 'bg-rose-950/40 border-rose-800/60 text-rose-200'
-              : 'bg-emerald-950/40 border-emerald-800/60 text-emerald-200'
-          }`}>
-            {actionNotice.type === 'error' ? (
-              <AlertCircle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
-            ) : (
-              <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
-            )}
-            <div className="text-xs">
-              <span className="font-semibold text-white">
-                {actionNotice.type === 'error' ? 'Download Error' : 'Job Started'}
-              </span>
-              <p className="mt-0.5">{actionNotice.message}</p>
+          <div
+            role={actionNotice.type === 'error' ? 'alert' : 'status'}
+            className={`border-l-2 bg-surface px-4 py-3 flex items-center justify-between gap-3 text-sm text-text ${
+              actionNotice.type === 'error' ? 'border-danger' : 'border-accent'
+            }`}
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              {actionNotice.type === 'error' ? (
+                <AlertCircle className="w-4 h-4 text-danger shrink-0" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4 text-accent shrink-0" />
+              )}
+              <span>{actionNotice.message}</span>
             </div>
+            <button
+              type="button"
+              onClick={() => setActionNotice(null)}
+              aria-label="Dismiss notice"
+              className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-[4px] text-text-muted hover:text-text transition-colors duration-150 cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
         )}
 
-        {/* Inspected Media Preview and Download Options */}
-        {mediaData && (
-          <div className="space-y-6 animate-in fade-in duration-300">
+        {/* Skeleton while inspecting */}
+        {inspecting && <MediaPreviewSkeleton />}
+
+        {/* Preview & Options */}
+        {!inspecting && mediaData && (
+          <div className="space-y-12">
             <MediaPreview mediaData={mediaData} />
 
             <DownloadOptions
@@ -193,29 +194,28 @@ export default function App() {
               setFormat={setFormat}
               quality={quality}
               setQuality={setQuality}
-              authorized={authorized}
-              setAuthorized={setAuthorized}
               onStartDownload={handleStartDownload}
               downloadDisabled={jobLoading}
             />
           </div>
         )}
 
-        {/* Download Tasks and History Section */}
-        <div className="pt-4 border-t border-zinc-800/80">
-          <ActiveJobs
-            jobs={jobs}
-            onRemoveJob={removeJob}
-            onCancelJob={cancelJob}
-            onRetryJob={retryJob}
-            onRefresh={refreshJobs}
-            loading={jobLoading}
-          />
-        </div>
+        {/* Downloads List */}
+        <ActiveJobs
+          jobs={jobs}
+          onRemoveJob={removeJob}
+          onCancelJob={cancelJob}
+          onRetryJob={retryJob}
+          onRefresh={refreshJobs}
+          loading={jobLoading}
+        />
       </main>
 
-      <footer className="border-t border-zinc-900 py-4 text-center text-xs text-zinc-500">
-        MediaFlow &bull; Local media processing engine &bull; Bound to 127.0.0.1
+      <footer className="border-t border-border py-6">
+        <div className="max-w-[920px] mx-auto px-5 sm:px-8 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-text-faint">
+          <span>&copy; {new Date().getFullYear()} MediaFlow</span>
+          <span>Only download media you have the right to save.</span>
+        </div>
       </footer>
     </div>
   );

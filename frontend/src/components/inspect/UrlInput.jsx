@@ -1,121 +1,66 @@
 import React from 'react';
-import { Search, Clipboard, X, Loader2, Globe, Sparkles } from 'lucide-react';
+import { X, Loader2 } from 'lucide-react';
 
 export function UrlInput({ url, setUrl, onInspect, loading, allowedDomains = [] }) {
-  const handlePaste = async () => {
-    try {
-      const text = await navigator.clipboard.readText();
-      if (text) {
-        setUrl(text.trim());
-      }
-    } catch (e) {
-      console.warn('Clipboard access denied or unavailable', e);
-    }
-  };
-
   const handleKeyDown = (e) => {
     if (e.key === 'Enter' && !loading && url.trim()) {
       onInspect();
     }
   };
 
-  const setSampleUrl = (sample) => {
-    setUrl(sample);
-  };
-
   return (
-    <div className="bg-zinc-900/60 border border-zinc-800 rounded-2xl p-6 shadow-xl shadow-black/20">
-      <div className="flex items-center justify-between mb-3">
-        <label htmlFor="media-url-input" className="text-sm font-semibold text-zinc-200 flex items-center gap-2">
-          <span>Enter Media or Playlist URL</span>
-        </label>
-        {allowedDomains.length > 0 && (
-          <div className="hidden sm:flex items-center gap-1.5 text-xs text-zinc-400">
-            <Globe className="w-3.5 h-3.5 text-cyan-400" />
-            <span>Trusted sources:</span>
-            <span className="font-mono text-zinc-300 font-medium">{allowedDomains.join(', ')}</span>
-          </div>
-        )}
-      </div>
-
-      <div className="relative flex flex-col sm:flex-row gap-2">
+    <div className="max-w-[720px] mx-auto w-full">
+      <div className="flex flex-col sm:flex-row gap-2">
         <div className="relative flex-1">
+          <label htmlFor="media-url-input" className="sr-only">
+            Media link
+          </label>
           <input
             id="media-url-input"
             type="url"
             value={url}
             onChange={(e) => setUrl(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="https://archive.org/details/..."
+            placeholder="Paste a link"
             disabled={loading}
-            className="w-full bg-zinc-950/80 border border-zinc-700/80 focus:border-cyan-500 focus:ring-2 focus:ring-cyan-500/20 rounded-xl px-4 py-3 text-sm text-zinc-100 placeholder-zinc-500 outline-none transition pr-20 font-mono"
+            className="w-full h-[52px] bg-surface-2 border border-border-strong rounded-[6px] px-4 pr-11 text-sm text-text placeholder:text-text-faint transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-accent focus:border-accent"
           />
 
-          <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
-            {url && (
-              <button
-                type="button"
-                onClick={() => setUrl('')}
-                disabled={loading}
-                title="Clear input"
-                className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 transition cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            )}
+          {url && (
             <button
               type="button"
-              onClick={handlePaste}
+              onClick={() => setUrl('')}
               disabled={loading}
-              title="Paste from clipboard"
-              className="p-1.5 rounded-lg text-zinc-400 hover:text-cyan-300 hover:bg-zinc-800 transition cursor-pointer flex items-center gap-1 text-xs"
+              aria-label="Clear link"
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-[4px] text-text-muted hover:text-text transition-colors duration-150 cursor-pointer"
             >
-              <Clipboard className="w-4 h-4" />
-              <span className="hidden md:inline text-[11px] font-sans">Paste</span>
+              <X className="w-4 h-4" />
             </button>
-          </div>
+          )}
         </div>
 
         <button
           type="button"
           onClick={() => onInspect()}
           disabled={loading || !url.trim()}
-          className="flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white font-medium text-sm transition shadow-lg shadow-cyan-950/50 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shrink-0"
+          className="h-[52px] min-h-[40px] px-6 rounded-[6px] bg-accent text-accent-ink font-semibold text-sm transition duration-150 hover:brightness-[1.08] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shrink-0 flex items-center justify-center gap-2 w-full sm:w-auto"
         >
           {loading ? (
             <>
               <Loader2 className="w-4 h-4 animate-spin" />
-              <span>Inspecting...</span>
+              <span>Checking</span>
             </>
           ) : (
-            <>
-              <Search className="w-4 h-4" />
-              <span>Inspect Media</span>
-            </>
+            <span>Continue</span>
           )}
         </button>
       </div>
 
-      {/* Helpful public test samples */}
-      <div className="mt-3 flex items-center gap-2 text-xs text-zinc-400">
-        <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-        <span>Try verified public sample:</span>
-        <button
-          type="button"
-          onClick={() => setSampleUrl('https://archive.org/details/Electra_526')}
-          className="text-cyan-400 hover:underline font-mono text-[11px] cursor-pointer"
-        >
-          Electra (Audio)
-        </button>
-        <span>&bull;</span>
-        <button
-          type="button"
-          onClick={() => setSampleUrl('https://archive.org/details/night_of_the_living_dead')}
-          className="text-cyan-400 hover:underline font-mono text-[11px] cursor-pointer"
-        >
-          Night of the Living Dead (Video)
-        </button>
-      </div>
+      {allowedDomains.length > 0 && (
+        <p className="mt-3 text-center text-xs text-text-faint truncate">
+          Supported sites: {allowedDomains.join(', ')}
+        </p>
+      )}
     </div>
   );
 }

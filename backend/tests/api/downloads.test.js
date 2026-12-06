@@ -23,21 +23,20 @@ describe('Downloads API (/api/downloads)', () => {
     } catch (e) {}
   });
 
-  it('rejects job creation if authorization declaration is false', async () => {
+  it('creates a job when authorized is omitted (201)', async () => {
     const res = await request(app)
       .post('/api/downloads')
       .send({
-        url: 'https://archive.org/details/test',
+        url: 'https://archive.org/details/test_no_auth_field',
         type: 'audio',
         scope: 'single',
         format: 'mp3',
         quality: '320',
-        authorized: false,
       });
 
-    expect(res.status).toBe(400);
-    expect(res.body.success).toBe(false);
-    expect(res.body.error.message).toContain('authorization');
+    expect(res.status).toBe(201);
+    expect(res.body.success).toBe(true);
+    expect(res.body.data).toHaveProperty('id');
   });
 
   it('creates and lists a single audio download job', async () => {
@@ -50,7 +49,6 @@ describe('Downloads API (/api/downloads)', () => {
         scope: 'single',
         format: 'mp3',
         quality: '320',
-        authorized: true,
         title: 'Test Audio Track',
       });
 
@@ -86,7 +84,6 @@ describe('Downloads API (/api/downloads)', () => {
         scope: 'single',
         format: 'mp3',
         quality: '256',
-        authorized: true,
       });
 
     const jobId = createRes.body.data.id;

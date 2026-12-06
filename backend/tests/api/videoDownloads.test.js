@@ -33,7 +33,6 @@ describe('Video Downloads API', () => {
         scope: 'single',
         format: 'mp4',
         quality: '1080p',
-        authorized: true,
         title: 'Open Source Video Sample',
       });
 

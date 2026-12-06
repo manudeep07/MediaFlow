@@ -143,7 +143,6 @@ describe('First-visit Session Cookie & Live SSE Flow', () => {
           scope: 'single',
           format: 'mp3',
           quality: '320',
-          authorized: true,
           title: 'First Visit Live Track',
         });
 
