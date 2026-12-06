@@ -9,7 +9,9 @@ import {
 } from '../services/api';
 
 const ACTIVE_STATES = new Set(['queued', 'inspecting', 'downloading', 'processing', 'zipping']);
-const TERMINAL_STATES = new Set(['completed', 'completed_with_errors', 'failed', 'cancelled', 'expired']);
+
+const INITIAL_BACKOFF_MS = 2000;
+const MAX_BACKOFF_MS = 30000;
 
 export function useDownloadJobs() {
   const [jobs, setJobs] = useState([]);
@@ -17,6 +19,9 @@ export function useDownloadJobs() {
   const [error, setError] = useState(null);
   const sseRef = useRef(null);
   const pollRef = useRef(null);
+  const reconnectRef = useRef(null);
+  const backoffRef = useRef(INITIAL_BACKOFF_MS);
+  const mountedRef = useRef(false);
 
   // Merge a single updated job snapshot into the jobs list
   const mergeJob = useCallback((updatedJob) => {
@@ -35,23 +40,57 @@ export function useDownloadJobs() {
   const fetchJobs = useCallback(async () => {
     try {
       const data = await getDownloadJobs();
-      setJobs(data);
-      setError(null);
+      if (mountedRef.current) {
+        setJobs(data);
+        setError(null);
+      }
       return data;
     } catch (err) {
-      setError(err.message || 'Failed to load download jobs');
+      if (mountedRef.current) {
+        setError(err.message || 'Failed to load download jobs');
+      }
       return [];
     }
   }, []);
 
-  // SSE subscription to the wildcard channel — receives all job events
+  const clearPollTimer = useCallback(() => {
+    if (pollRef.current) {
+      clearTimeout(pollRef.current);
+      pollRef.current = null;
+    }
+  }, []);
+
+  const clearReconnectTimer = useCallback(() => {
+    if (reconnectRef.current) {
+      clearTimeout(reconnectRef.current);
+      reconnectRef.current = null;
+    }
+  }, []);
+
+  // Lazy poll — single timer fallback when SSE is unavailable/errored
+  const schedulePoll = useCallback((delayMs = 3000) => {
+    if (!mountedRef.current) return;
+    clearPollTimer();
+    pollRef.current = setTimeout(async () => {
+      pollRef.current = null;
+      if (!mountedRef.current) return;
+      const latest = await fetchJobs();
+      if (!mountedRef.current) return;
+      const hasActive = latest.some((j) => ACTIVE_STATES.has(j.state));
+      if (hasActive) schedulePoll(2500);
+    }, delayMs);
+  }, [clearPollTimer, fetchJobs]);
+
   const connectSse = useCallback(() => {
+    if (!mountedRef.current) return;
+
     if (sseRef.current) {
       sseRef.current.close();
+      sseRef.current = null;
     }
 
     try {
-      const es = createJobEventSource(null); // wildcard: /api/events
+      const es = createJobEventSource(null); // owner-scoped stream: /api/events
       sseRef.current = es;
 
       const handleJobEvent = (e) => {
@@ -69,38 +108,76 @@ export function useDownloadJobs() {
       es.addEventListener('job:cancelled', handleJobEvent);
 
       es.addEventListener('connected', () => {
+        if (!mountedRef.current) return;
+        backoffRef.current = INITIAL_BACKOFF_MS;
+        clearPollTimer();
+        clearReconnectTimer();
         setError(null);
+        fetchJobs();
       });
 
       es.onerror = () => {
-        // SSE reconnects automatically; fall back to polling if it keeps failing
+        if (!mountedRef.current) return;
+
+        if (es.readyState === EventSource.CLOSED) {
+          es.close();
+          if (sseRef.current === es) {
+            sseRef.current = null;
+          }
+
+          clearReconnectTimer();
+          const delay = backoffRef.current;
+          backoffRef.current = Math.min(delay * 2, MAX_BACKOFF_MS);
+
+          fetchJobs();
+          reconnectRef.current = setTimeout(() => {
+            reconnectRef.current = null;
+            if (mountedRef.current) {
+              connectSse();
+            }
+          }, delay);
+        }
+
+        // Fall back to polling while SSE is disconnected
         schedulePoll(5000);
       };
     } catch (_) {
       // EventSource not available (e.g. test environment)
       schedulePoll(3000);
     }
-  }, [mergeJob]);
-
-  // Lazy poll — only used as fallback when SSE is unavailable/errored
-  const schedulePoll = useCallback((delayMs = 3000) => {
-    if (pollRef.current) clearTimeout(pollRef.current);
-    pollRef.current = setTimeout(async () => {
-      const latest = await fetchJobs();
-      const hasActive = latest.some((j) => ACTIVE_STATES.has(j.state));
-      if (hasActive) schedulePoll(2500);
-    }, delayMs);
-  }, [fetchJobs]);
+  }, [clearPollTimer, clearReconnectTimer, fetchJobs, mergeJob, schedulePoll]);
 
   useEffect(() => {
-    fetchJobs();
-    connectSse();
+    let cancelled = false;
+    mountedRef.current = true;
+    backoffRef.current = INITIAL_BACKOFF_MS;
+
+    // Establish the session cookie via fetchJobs before opening EventSource
+    fetchJobs().finally(() => {
+      if (!cancelled) {
+        connectSse();
+      }
+    });
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && !cancelled) {
+        fetchJobs();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
-      if (sseRef.current) sseRef.current.close();
-      if (pollRef.current) clearTimeout(pollRef.current);
+      cancelled = true;
+      mountedRef.current = false;
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (sseRef.current) {
+        sseRef.current.close();
+        sseRef.current = null;
+      }
+      clearPollTimer();
+      clearReconnectTimer();
     };
-  }, [fetchJobs, connectSse]);
+  }, [fetchJobs, connectSse, clearPollTimer, clearReconnectTimer]);
 
   const addJob = async (payload) => {
     setLoading(true);

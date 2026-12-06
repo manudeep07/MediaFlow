@@ -10,6 +10,7 @@ import {
   getOwnerSseCount,
 } from '../services/sseManager.js';
 import { getJobForOwner, toPublicJob } from '../services/jobManager.js';
+import { requireExistingSession } from '../middleware/session.js';
 import { validateUuidParam } from '../middleware/validateUuid.js';
 import { getEnv } from '../config/env.js';
 import { logger } from '../middleware/logger.js';
@@ -57,12 +58,12 @@ function setupSseConnection(channel, req, res) {
   });
 }
 
-eventsRouter.get('/events', (req, res) => {
+eventsRouter.get('/events', requireExistingSession, (req, res) => {
   if (!enforceSseLimit(req, res)) return;
   setupSseConnection(`owner:${req.ownerId}`, req, res);
 });
 
-eventsRouter.get('/events/:jobId', validateUuidParam('jobId'), (req, res) => {
+eventsRouter.get('/events/:jobId', requireExistingSession, validateUuidParam('jobId'), (req, res) => {
   const { jobId } = req.params;
 
   const job = getJobForOwner(jobId, req.ownerId);

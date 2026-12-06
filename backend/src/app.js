@@ -43,10 +43,7 @@ export function createApp() {
   app.use(express.json({ limit: '1mb' }));
   app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
-  // Anonymous per-browser session cookie
-  app.use('/api', sessionMiddleware);
-
-  // SSE routes are exempt from rate limiting (long-lived connections)
+  // SSE routes are exempt from rate limiting (requireExistingSession runs per-route)
   app.use('/api', eventsRouter);
 
   // Rate Limiting
@@ -65,8 +62,13 @@ export function createApp() {
   });
   app.use('/api', limiter);
 
-  // Routes
+  // Health route does not issue session cookies
   app.use('/api', healthRouter);
+
+  // Anonymous per-browser session cookie
+  app.use('/api', sessionMiddleware);
+
+  // Routes
   app.use('/api', mediaRouter);
   app.use('/api', downloadsRouter);
 

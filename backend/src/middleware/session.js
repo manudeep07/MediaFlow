@@ -27,11 +27,36 @@ function parseCookieHeader(cookieHeader) {
   return cookies;
 }
 
-export function sessionMiddleware(req, res, next) {
+export function getValidSessionId(req) {
   const cookies = parseCookieHeader(req.headers.cookie);
   const existingSid = cookies.mf_sid;
 
   if (typeof existingSid === 'string' && VALID_SESSION_ID.test(existingSid)) {
+    return existingSid;
+  }
+
+  return null;
+}
+
+export function requireExistingSession(req, res, next) {
+  const existingSid = getValidSessionId(req);
+  if (!existingSid) {
+    return res.status(401).json({
+      success: false,
+      error: {
+        code: 'NO_SESSION',
+        message: 'Session not established yet',
+      },
+    });
+  }
+
+  req.ownerId = existingSid;
+  return next();
+}
+
+export function sessionMiddleware(req, res, next) {
+  const existingSid = getValidSessionId(req);
+  if (existingSid) {
     req.ownerId = existingSid;
     return next();
   }
